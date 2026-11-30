@@ -409,8 +409,10 @@ def review_command(
     port: int = typer.Option(8765, min=1, max=65535),
     no_open: bool = typer.Option(False, "--no-open", help="Do not open a browser automatically."),
     replay_backend: str = typer.Option("docker", "--replay-backend", help="Replay backend: local or docker."),
-    image: str = typer.Option("envfuzz:jazzy", "--docker-image"),
-    video_image: str = typer.Option("envfuzz:jazzy-video", "--video-docker-image"),
+    image: Optional[str] = typer.Option(None, "--docker-image",
+                                       help="Replay image; defaults to the image recorded for each original attempt."),
+    video_image: Optional[str] = typer.Option(None, "--video-docker-image",
+                                             help="Video replay image; defaults to the recorded image with a -video tag."),
 ) -> None:
     """Serve an interactive local failure-review GUI."""
     if not serve:

@@ -1064,6 +1064,11 @@ local_costmap:
     ros__parameters:
       inflation_layer:
         inflation_radius: 0.7
+controller_server:
+  ros__parameters:
+    progress_checker:
+      required_movement_radius: 0.5
+      movement_time_allowance: 10.0
 """
 
 
@@ -1096,6 +1101,9 @@ def test_main_builds_launch_command_and_writes_mission_result(ros, monkeypatch, 
     resolved = yaml.safe_load((tmp_path / "nav2.yaml").read_text(encoding="utf-8"))
     assert resolved["global_costmap"]["global_costmap"]["ros__parameters"]["inflation_layer"]["inflation_radius"] == 0.4
     assert resolved["local_costmap"]["local_costmap"]["ros__parameters"]["inflation_layer"]["inflation_radius"] == 0.4
+    progress_checker = resolved["controller_server"]["ros__parameters"]["progress_checker"]
+    assert progress_checker["required_movement_radius"] == 0.02
+    assert progress_checker["movement_time_allowance"] == 10.0
     run = json.loads((tmp_path / "run.json").read_text())
     assert run["resolved_navigation"]["global_inflation_radius"] == 0.4
     assert run["resolved_navigation"]["local_inflation_radius"] == 0.4
@@ -1125,7 +1133,11 @@ def test_main_keeps_existing_params_and_cleans_up_after_failure(ros, monkeypatch
     command = FakePopen.instances[0].command
     assert not any(part.startswith("map:=") for part in command)
     assert copies == []
-    assert yaml.safe_load((tmp_path / "nav2.yaml").read_text())["global_costmap"]["global_costmap"]["ros__parameters"]["inflation_layer"]["inflation_radius"] == 0.7
+    resolved = yaml.safe_load((tmp_path / "nav2.yaml").read_text())
+    assert resolved["global_costmap"]["global_costmap"]["ros__parameters"]["inflation_layer"]["inflation_radius"] == 0.7
+    progress_checker = resolved["controller_server"]["ros__parameters"]["progress_checker"]
+    assert progress_checker["required_movement_radius"] == 0.5
+    assert progress_checker["movement_time_allowance"] == 10.0
     assert json.loads((tmp_path / "run.json").read_text())["resolved_navigation"]["global_inflation_radius"] == 0.7
     node, flags = created[0]
     assert flags["record_scans"] is False

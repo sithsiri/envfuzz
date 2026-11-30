@@ -330,7 +330,12 @@ def _gazebo_bundle(root: Path) -> Path:
     (root / "run.json").write_text(json.dumps({"timeout": 12.0, "watchdog": 34.0}), encoding="utf-8")
     for name in ("oracle.yaml", "profile.yaml"):
         (root / name).write_text("{}\n", encoding="utf-8")
-    (root / "nav2.yaml").write_text("legacy_inflation_radius: 0.75\n", encoding="utf-8")
+    (root / "nav2.yaml").write_text(
+        "legacy_inflation_radius: 0.75\n"
+        "required_movement_radius: 0.5\n"
+        "movement_time_allowance: 10.0\n",
+        encoding="utf-8",
+    )
     return root
 
 
@@ -351,7 +356,10 @@ def test_replay_reuses_stored_settings_from_the_bundle(tmp_path, monkeypatch):
     assert calls == [(output, 12.0, 34.0,
                       (bundle / "nav2.yaml", None, bundle / "oracle.yaml", bundle / "profile.yaml",
                        False, False, None))]
-    assert "legacy_inflation_radius: 0.75" in (bundle / "nav2.yaml").read_text()
+    saved_params = (bundle / "nav2.yaml").read_text()
+    assert "legacy_inflation_radius: 0.75" in saved_params
+    assert "required_movement_radius: 0.5" in saved_params
+    assert "movement_time_allowance: 10.0" in saved_params
 
 
 def test_replay_profile_option_overrides_stored_profile(tmp_path, monkeypatch):
@@ -483,7 +491,8 @@ def test_review_command_defaults_to_docker_replay(tmp_path, monkeypatch):
 
     assert result.exit_code == 0
     assert calls[0][1]["backend"] == "docker"
-    assert calls[0][1]["video_image"] == "envfuzz:jazzy-video"
+    assert calls[0][1]["image"] is None
+    assert calls[0][1]["video_image"] is None
 
 
 def test_review_command_accepts_campaign_collection_path(tmp_path, monkeypatch):
@@ -534,7 +543,7 @@ def test_review_command_forwards_loopback_server_options(tmp_path, monkeypatch):
         "open_browser": False,
         "backend": "docker",
         "image": "example/envfuzz:test",
-        "video_image": "envfuzz:jazzy-video",
+        "video_image": None,
     })]
 
 
@@ -571,5 +580,5 @@ def test_review_command_forwards_loopback_server_options(tmp_path, monkeypatch):
         "open_browser": False,
         "backend": "docker",
         "image": "example/envfuzz:test",
-        "video_image": "envfuzz:jazzy-video",
+        "video_image": None,
     })]

@@ -27,7 +27,8 @@ from .manual_review import (
 class ReplayJobs:
     STORE_NAME = "replay-jobs.json"
 
-    def __init__(self, campaign: Path, backend: str, image: str, video_image: str = "envfuzz:jazzy-video"):
+    def __init__(self, campaign: Path, backend: str, image: str | None = None,
+                 video_image: str | None = None):
         self.campaign = campaign.resolve()
         self.backend = backend
         self.image = image
@@ -146,7 +147,11 @@ class ReplayJobs:
             relative_output = str(output.relative_to(self.campaign)).removeprefix("manual-reviews/")
             container_output = mounted_output + "/" + relative_output
             container_name = f"envfuzz-replay-{job_id}"
-            selected_image = self.video_image if video else self.image
+            recorded_image = self._recorded_worker_image(source)
+            if video:
+                selected_image = self.video_image or self._video_image_for(recorded_image)
+            else:
+                selected_image = self.image or recorded_image or "envfuzz:jazzy"
             command = [
                 docker, "run", "--rm", "--name", container_name,
                 "-v", f"{self.campaign}:/workspace/envfuzz/review",
@@ -197,6 +202,24 @@ class ReplayJobs:
             return "launch_failed"
         result = json.loads(result_path.read_text(encoding="utf-8"))
         return result.get("status", "unknown")
+
+    def _recorded_worker_image(self, source: Path) -> str | None:
+        """Return the image used for the original attempt, when its manifest exists."""
+        worker = source.parent / "worker.json"
+        try:
+            image = json.loads(worker.read_text(encoding="utf-8")).get("image")
+        except (OSError, ValueError, TypeError):
+            return None
+        return image if isinstance(image, str) and image else None
+
+    @staticmethod
+    def _video_image_for(image: str | None) -> str:
+        if image:
+            repository, separator, tag = image.rpartition(":")
+            if separator and "/" not in tag:
+                return f"{repository}:{tag}-video"
+            return f"{image}-video"
+        return "envfuzz:jazzy-video"
 
     def cancel(self, job_id: str) -> dict:
         with self.lock:
@@ -316,8 +339,8 @@ def serve_review(
     port: int = 8765,
     open_browser: bool = True,
     backend: str = "local",
-    image: str = "envfuzz:jazzy",
-    video_image: str = "envfuzz:jazzy-video",
+    image: str | None = None,
+    video_image: str | None = None,
 ) -> None:
     root = campaign.resolve()
     campaigns = discover_campaigns(root)
@@ -362,8 +385,8 @@ def create_handler(
     jobs: ReplayJobs | None = None,
     *,
     backend: str = "local",
-    image: str = "envfuzz:jazzy",
-    video_image: str = "envfuzz:jazzy-video",
+    image: str | None = None,
+    video_image: str | None = None,
     campaigns: list[Path] | None = None,
 ):
     root = campaign.resolve()

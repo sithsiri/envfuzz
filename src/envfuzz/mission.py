@@ -38,6 +38,7 @@ from .map_bounds import DEFAULT_MAX_MAP_CELLS, MapBounds, pad_occupancy_data, sc
 CONTACT_GAP_S = 0.1
 CLIFF_RANGE_M = 0.20
 DEFAULT_INFLATION_RADIUS_M = 0.40
+DEFAULT_REQUIRED_MOVEMENT_RADIUS_M = 0.02
 DEFAULT_STUCK_DISPLACEMENT_M = 0.05
 DEFAULT_STUCK_WINDOW_S = 10.0
 NAVIGATION_MAP_TOPIC = "/envfuzz/navigation_map"
@@ -685,6 +686,8 @@ def main() -> None:
         for costmap in ("local_costmap", "global_costmap"):
             settings = nav2_params[costmap][costmap]["ros__parameters"]
             settings.setdefault("inflation_layer", {})["inflation_radius"] = DEFAULT_INFLATION_RADIUS_M
+        progress_checker = nav2_params["controller_server"]["ros__parameters"]["progress_checker"]
+        progress_checker["required_movement_radius"] = DEFAULT_REQUIRED_MOVEMENT_RADIUS_M
     navigation_backend = os.environ.get("ENVFUZZ_NAVIGATION_BACKEND", "slam_toolbox")
     pad_navigation_map = navigation_backend != "amcl"
     if pad_navigation_map:

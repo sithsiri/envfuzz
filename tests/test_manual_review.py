@@ -393,3 +393,67 @@ def test_video_replay_uses_isolated_video_image(tmp_path, monkeypatch):
     assert "--network" not in commands[0]
     assert not any(".X11-unix" in argument for argument in commands[0])
     jobs.executor.shutdown(wait=True)
+
+
+def test_docker_replay_defaults_to_the_original_worker_image(tmp_path, monkeypatch):
+    root = _campaign(tmp_path)
+    source = root / "case-000001" / "attempt-000001" / "bundle"
+    (source / "run.json").write_text(json.dumps({"watchdog": 30}), encoding="utf-8")
+    (source.parent / "worker.json").write_text(json.dumps({"image": "envfuzz:campaign-build"}))
+    output = root / "manual-reviews" / "case-000001" / "job-repeat-001" / "bundle"
+    commands = []
+    jobs = ReplayJobs(root, "docker")
+    jobs.jobs["job"] = {"state": "running"}
+
+    class Process:
+        returncode = 0
+
+        def communicate(self, timeout=None):
+            return "", ""
+
+    def popen(command, **_options):
+        commands.append(command)
+        output.mkdir(parents=True)
+        (output / "result.json").write_text('{"status":"completed"}', encoding="utf-8")
+        return Process()
+
+    monkeypatch.setattr("envfuzz.review_gui.shutil.which", lambda _name: "/usr/bin/docker")
+    monkeypatch.setattr("envfuzz.review_gui.subprocess.Popen", popen)
+
+    status = jobs._replay(source, output, False, "job")
+
+    assert status == "completed"
+    assert "envfuzz:campaign-build" in commands[0]
+    jobs.executor.shutdown(wait=True)
+
+
+def test_default_video_image_tracks_the_original_worker_image(tmp_path, monkeypatch):
+    root = _campaign(tmp_path)
+    source = root / "case-000001" / "attempt-000001" / "bundle"
+    (source / "run.json").write_text(json.dumps({"watchdog": 30}), encoding="utf-8")
+    (source.parent / "worker.json").write_text(json.dumps({"image": "envfuzz:campaign-build"}))
+    output = root / "manual-reviews" / "case-000001" / "job-repeat-001" / "bundle"
+    commands = []
+    jobs = ReplayJobs(root, "local")
+    jobs.jobs["job"] = {"state": "running"}
+
+    class Process:
+        returncode = 0
+
+        def communicate(self, timeout=None):
+            return "", ""
+
+    def popen(command, **_options):
+        commands.append(command)
+        output.mkdir(parents=True)
+        (output / "result.json").write_text('{"status":"completed"}', encoding="utf-8")
+        return Process()
+
+    monkeypatch.setattr("envfuzz.review_gui.shutil.which", lambda _name: "/usr/bin/docker")
+    monkeypatch.setattr("envfuzz.review_gui.subprocess.Popen", popen)
+
+    status = jobs._replay(source, output, True, "job")
+
+    assert status == "completed"
+    assert "envfuzz:campaign-build-video" in commands[0]
+    jobs.executor.shutdown(wait=True)

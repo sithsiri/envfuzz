@@ -154,13 +154,18 @@ If the reviewer is already running, stop it and restart it after changing
 the sourced environment. A hard browser refresh may also be needed to load a
 newly updated reviewer page.
 
-The Docker backend requires `envfuzz:jazzy` or another replay image supplied
-through `--docker-image`. Build the separate graphical replay image after
+The Docker backend uses the image recorded in the original attempt's
+`worker.json`, so replay runs with the same EnvFuzz code and simulator setup.
+Pass `--docker-image` to override it. Graphical replay uses a matching
+`<original-image>-video` image by default; pass `--video-docker-image` to
+override it. Build the separate graphical replay image after
 building the base image:
 
 ```sh
-docker build -t envfuzz:jazzy .
-docker build -f docker/Dockerfile.video -t envfuzz:jazzy-video .
+docker build -t envfuzz:campaign .
+docker build -f docker/Dockerfile.video \
+  --build-arg ENVFUZZ_BASE_IMAGE=envfuzz:campaign \
+  -t envfuzz:campaign-video .
 ```
 
 Replay job history is saved in
@@ -175,9 +180,7 @@ the currently selected case and attempt.
 Request a recorded Gazebo view from the reviewer with:
 
 ```sh
-envfuzz review runs/campaign --serve --replay-backend docker \
-  --docker-image envfuzz:jazzy \
-  --video-docker-image envfuzz:jazzy-video
+envfuzz review runs/campaign --serve --replay-backend docker
 ```
 
 The video image starts an isolated Xvfb display only for a video replay. It

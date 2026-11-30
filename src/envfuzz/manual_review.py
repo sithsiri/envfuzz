@@ -85,7 +85,7 @@ def export_failure_candidates(root: Path, output_json: Path, output_csv: Path) -
     with sqlite3.connect(root / "results.sqlite3") as database:
         rows = database.execute(
             "SELECT case_id, attempt, layout, strategy, status, classification, bundle "
-            "FROM attempts WHERE classification = 'behavior' AND status IN ('timeout', 'mission_failed') "
+            "FROM attempts WHERE classification = 'behavior' "
             "ORDER BY case_id, attempt"
         ).fetchall()
     for case, attempt, layout, strategy, status, classification, bundle in rows:
@@ -95,9 +95,19 @@ def export_failure_candidates(root: Path, output_json: Path, output_csv: Path) -
         result_path = (root / bundle / "result.json").resolve()
         try:
             result_path.relative_to(root)
-            sim_duration = json.loads(result_path.read_text(encoding="utf-8")).get("sim_duration")
+            result_data = json.loads(result_path.read_text(encoding="utf-8"))
+            sim_duration = result_data.get("sim_duration")
         except (OSError, ValueError, TypeError):
             sim_duration = None
+        metrics = {}
+        metrics_path = result_path.parent / "metrics.json"
+        try:
+            metrics_path.resolve().relative_to(root)
+            loaded_metrics = json.loads(metrics_path.read_text(encoding="utf-8"))
+            if isinstance(loaded_metrics, dict):
+                metrics = loaded_metrics
+        except (OSError, ValueError, TypeError):
+            pass
         candidates.append({
             "campaign": root.name,
             "case": case,
@@ -106,6 +116,7 @@ def export_failure_candidates(root: Path, output_json: Path, output_csv: Path) -
             "strategy": strategy,
             "status": status,
             "sim_duration": sim_duration,
+            "metrics": metrics,
             "classification": classification,
             "bundle": bundle,
             "width_bin": challenge.get("width_bin"),
@@ -124,7 +135,7 @@ def export_failure_candidates(root: Path, output_json: Path, output_csv: Path) -
     output_json.parent.mkdir(parents=True, exist_ok=True)
     output_json.write_text(json.dumps(report, indent=2) + "\n", encoding="utf-8")
     fields = list(candidates[0]) if candidates else [
-        "campaign", "case", "attempt", "layout", "strategy", "status", "sim_duration", "classification",
+        "campaign", "case", "attempt", "layout", "strategy", "status", "sim_duration", "metrics", "classification",
         "bundle", "width_bin", "clutter_count", "goal_distance_bin", "review_status",
         "failure_category", "root_cause_category", "confidence", "reproducibility",
         "presentation_candidate", "video",

@@ -870,10 +870,40 @@ def test_run_reports_unavailable_goal_transform_at_startup_deadline(make_mission
     result = _run(node, [{"x": 1.0, "y": 2.0, "yaw": 0.0}], FakeLaunch(), timeout=0.5)
 
     assert result["status"] == "mission_failed"
+    assert result["classification"] == "infrastructure"
     assert result["reason"].startswith("goal_transform_unavailable:")
+    assert result["reason_code"] == "goal_transform_unavailable"
     assert node.client.requests == []
     details = json.loads((tmp_path / "map-bounds-failure.json").read_text())
     assert details["reason_code"] == "goal_transform_unavailable"
+    readiness = json.loads((tmp_path / "startup-readiness.json").read_text())
+    assert readiness["phase"] == "startup"
+    assert readiness["reason_code"] == "goal_transform_unavailable"
+    assert readiness["clock_ready"]
+    assert readiness["odometry_ready"]
+    assert not readiness["transform_ready"]
+
+
+def test_run_reports_missing_map_at_startup_deadline(make_mission, ros, tmp_path):
+    node = make_mission()
+    node.lifecycle.states = [ACTIVE_STATE_ID]
+    node.transforms.transform = _transform(0.0, 0.0, 0.0)
+
+    def deliver_origin(spun):
+        if spun.origin is None:
+            spun.record(_odometry(spun.clock.seconds, 1.0, 2.0))
+
+    ros.spin_hooks.append(deliver_origin)
+    result = _run(node, [{"x": 1.0, "y": 2.0, "yaw": 0.0}], FakeLaunch(), timeout=0.5)
+
+    assert result["status"] == "mission_failed"
+    assert result["classification"] == "infrastructure"
+    assert result["reason_code"] == "map_bounds_unavailable"
+    assert node.client.requests == []
+    readiness = json.loads((tmp_path / "startup-readiness.json").read_text())
+    assert not readiness["map_ready"]
+    assert readiness["clock_ready"]
+    assert readiness["odometry_ready"]
 
 
 def test_run_times_out_when_goal_is_never_accepted(make_mission, ros, tmp_path):

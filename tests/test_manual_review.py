@@ -2,7 +2,8 @@ import json
 import subprocess
 import threading
 from http.server import ThreadingHTTPServer
-from urllib.request import urlopen
+from urllib.error import HTTPError
+from urllib.request import Request, urlopen
 
 import pytest
 from pydantic import ValidationError
@@ -14,8 +15,8 @@ from envfuzz.manual_review import (
     load_manual_reviews,
     upsert_manual_review,
 )
-from envfuzz.campaign_index import render_campaign_report
-from envfuzz.review_gui import ReplayJobs, candidate_detail, candidate_report, create_handler
+from envfuzz.campaign_index import refresh_index, render_campaign_report
+from envfuzz.review_gui import ReplayJobs, candidate_detail, candidate_report, create_handler, discover_campaigns
 
 
 def _campaign(tmp_path):
@@ -214,6 +215,80 @@ def test_review_handler_serves_candidate_detail(tmp_path):
     assert detail["candidate"]["case"] == 1
     assert detail["candidate"]["attempt"] == 1
     assert detail["result"]["status"] == "timeout"
+
+
+def test_review_campaign_collection_lists_only_immediate_indexed_campaigns(tmp_path):
+    collection = tmp_path / "runs"
+    collection.mkdir()
+    first = _campaign(collection)
+    (first / "results.sqlite3").touch()
+    nested = collection / "nested"
+    nested.mkdir()
+    nested_campaign = _campaign(nested)
+    (nested_campaign / "results.sqlite3").touch()
+    ignored = collection / "not-a-campaign"
+    ignored.mkdir()
+
+    assert discover_campaigns(collection) == [first.resolve()]
+
+
+def test_review_handler_selects_campaign_from_collection_and_rejects_unknown_id(tmp_path):
+    collection = tmp_path / "runs"
+    collection.mkdir()
+    first = _campaign(collection)
+    refresh_index(first)
+    (first / "results.sqlite3").touch()
+    second_parent = collection / "second-parent"
+    second_parent.mkdir()
+    second = _campaign(second_parent)
+    second.rename(collection / "second")
+    second = collection / "second"
+    refresh_index(second)
+    (second / "results.sqlite3").touch()
+    server = ThreadingHTTPServer(("127.0.0.1", 0), create_handler(collection))
+    thread = threading.Thread(target=server.serve_forever, daemon=True)
+    thread.start()
+    try:
+        port = server.server_address[1]
+        with urlopen(f"http://127.0.0.1:{port}/api/campaigns") as response:
+            campaign_list = json.load(response)
+        with urlopen(f"http://127.0.0.1:{port}/api/candidates?campaign=campaign") as response:
+            first_report = json.load(response)
+        with urlopen(f"http://127.0.0.1:{port}/api/candidates?campaign=second") as response:
+            second_report = json.load(response)
+        with urlopen(f"http://127.0.0.1:{port}/api/jobs?campaign=campaign"):
+            pass
+        with urlopen(f"http://127.0.0.1:{port}/api/jobs?campaign=second"):
+            pass
+        review_request = Request(
+            f"http://127.0.0.1:{port}/api/cases/1/attempts/1/review",
+            data=json.dumps({"campaign": "second", "review_status": "confirmed"}).encode(),
+            headers={"Content-Type": "application/json"},
+            method="POST",
+        )
+        with urlopen(review_request) as response:
+            saved_review = json.load(response)
+        with pytest.raises(HTTPError) as artifact_error:
+            urlopen(f"http://127.0.0.1:{port}/artifact?campaign=campaign&path=../second/plan.json")
+        with pytest.raises(HTTPError) as error:
+            urlopen(f"http://127.0.0.1:{port}/api/candidates?campaign=../outside")
+    finally:
+        server.shutdown()
+        server.server_close()
+        thread.join(timeout=5)
+        for jobs in server.RequestHandlerClass.replay_jobs.values():
+            jobs.executor.shutdown(wait=True)
+
+    assert [campaign["id"] for campaign in campaign_list["campaigns"]] == ["campaign", "second"]
+    assert first_report["campaign"] == "campaign"
+    assert second_report["campaign"] == "second"
+    assert saved_review["review"]["campaign"] == "second"
+    assert load_manual_reviews(second)[1][1].review_status == "confirmed"
+    assert load_manual_reviews(first) == {}
+    assert artifact_error.value.code == 404
+    assert error.value.code == 400
+    assert "campaign" in server.RequestHandlerClass.replay_jobs
+    assert "second" in server.RequestHandlerClass.replay_jobs
 
 
 def test_review_handler_serves_loading_fallback_page(tmp_path):

@@ -17,7 +17,8 @@
   root-cause record.
 - `envfuzz review CAMPAIGN --serve` starts a loopback-first web GUI for filtering
   failure candidates, inspecting bundles, saving classifications, and starting
-  replay jobs. Use `--no-open`, `--host`, `--port`, `--replay-backend docker`,
+  replay jobs. Pass a directory containing campaign directories to choose a
+  campaign in the UI. Use `--no-open`, `--host`, `--port`, `--replay-backend docker`,
   `--docker-image IMAGE`, or `--video-docker-image IMAGE` to control the local
   server and replay backends.
 - `envfuzz report CAMPAIGN --outcome timeout --review-status confirmed`

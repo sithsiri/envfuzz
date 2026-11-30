@@ -279,7 +279,7 @@ def _run_with_retries(scenario, output, timeout, watchdog, params_file, baseline
         bundle = output if retry == 0 else output.with_name(f"{output.name}-retry-{retry}")
         result = run_gazebo(scenario, bundle, timeout, watchdog, params_file, baseline_file,
                             profile_file=profile_file)
-        if result.status not in {"watchdog", "simulator_failed"} or retry == 2:
+        if result.classification != "infrastructure" or retry == 2:
             return result, bundle
         typer.echo(f"{result.status}: {bundle}. Retrying.", err=True)
 
@@ -402,7 +402,8 @@ def review_update(
 
 @app.command("review")
 def review_command(
-    campaign: Path = typer.Argument(..., exists=True, file_okay=False),
+    campaign: Path = typer.Argument(..., exists=True, file_okay=False,
+                                    help="Campaign directory or directory containing campaign directories."),
     serve: bool = typer.Option(False, "--serve", help="Start the local campaign review web server."),
     host: str = typer.Option("127.0.0.1", help="Host interface. Loopback is the default."),
     port: int = typer.Option(8765, min=1, max=65535),
@@ -519,7 +520,7 @@ def campaign_command(
                 if video:
                     complete = run_campaign(config, cases, output, video=True)
                 else:
-                    complete = run_campaign(config, cases, output)
+                    complete = run_campaign(config, cases, output, retries=retries)
             else:
                 complete = run_parallel_campaign(
                     config, cases, output, workers, WorkerLimits(image, worker_cpus, worker_memory), retries,

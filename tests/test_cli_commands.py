@@ -486,6 +486,31 @@ def test_review_command_defaults_to_docker_replay(tmp_path, monkeypatch):
     assert calls[0][1]["video_image"] == "envfuzz:jazzy-video"
 
 
+def test_review_command_accepts_campaign_collection_path(tmp_path, monkeypatch):
+    collection = tmp_path / "campaigns"
+    collection.mkdir()
+    calls = []
+    monkeypatch.setattr(
+        cli,
+        "serve_review",
+        lambda root, **options: calls.append((root, options)),
+    )
+
+    result = _invoke("review", collection, "--serve", "--no-open")
+
+    assert result.exit_code == 0
+    assert calls[0][0] == collection
+
+
+def test_review_command_rejects_file_as_campaign_collection(tmp_path):
+    not_directory = tmp_path / "not-a-directory"
+    not_directory.write_text("x")
+
+    result = _invoke("review", not_directory, "--serve", "--no-open")
+
+    assert result.exit_code == 2
+
+
 def test_review_command_forwards_loopback_server_options(tmp_path, monkeypatch):
     campaign = tmp_path / "campaign"
     campaign.mkdir()

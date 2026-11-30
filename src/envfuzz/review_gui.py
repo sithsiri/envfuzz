@@ -319,9 +319,12 @@ def serve_review(
     image: str = "envfuzz:jazzy",
     video_image: str = "envfuzz:jazzy-video",
 ) -> None:
-    campaign = campaign.resolve()
-    jobs = ReplayJobs(campaign, backend, image, video_image)
-    handler = create_handler(campaign, jobs)
+    root = campaign.resolve()
+    campaigns = discover_campaigns(root)
+    handler = create_handler(
+        root, backend=backend, image=image, video_image=video_image,
+        campaigns=campaigns,
+    )
     server = ThreadingHTTPServer((host, port), handler)
     url = f"http://{host}:{port}/"
     print(f"EnvFuzz review GUI: {url}", flush=True)
@@ -333,13 +336,59 @@ def serve_review(
         pass
     finally:
         server.server_close()
-        jobs.executor.shutdown(wait=False)
+        for jobs in handler.replay_jobs.values():
+            jobs.executor.shutdown(wait=False)
 
 
-def create_handler(campaign: Path, jobs: ReplayJobs):
-    campaign = campaign.resolve()
+def discover_campaigns(root: Path) -> list[Path]:
+    """Return a campaign root itself or its immediate indexed child campaigns."""
+    root = root.resolve()
+    if (root / "results.sqlite3").is_file():
+        return [root]
+    if not root.is_dir():
+        return []
+    campaigns = []
+    for child in root.iterdir():
+        if not child.is_dir():
+            continue
+        resolved = child.resolve()
+        if resolved.parent == root and (resolved / "results.sqlite3").is_file():
+            campaigns.append(resolved)
+    return sorted(campaigns, key=lambda path: path.name.casefold())
+
+
+def create_handler(
+    campaign: Path,
+    jobs: ReplayJobs | None = None,
+    *,
+    backend: str = "local",
+    image: str = "envfuzz:jazzy",
+    video_image: str = "envfuzz:jazzy-video",
+    campaigns: list[Path] | None = None,
+):
+    root = campaign.resolve()
+    campaign_paths = campaigns if campaigns is not None else discover_campaigns(root)
+    # Keep direct handler callers backwards compatible, including fixtures without an index.
+    if not campaign_paths and jobs is not None:
+        campaign_paths = [jobs.campaign]
+    campaign_by_id = {path.name: path.resolve() for path in campaign_paths}
+    if jobs is not None:
+        replay_jobs = {jobs.campaign.name: jobs}
+    else:
+        replay_jobs = {}
+
+    def manager(campaign_root: Path) -> ReplayJobs:
+        key = campaign_root.name
+        if key not in replay_jobs:
+            replay_jobs[key] = ReplayJobs(campaign_root, backend, image, video_image)
+        return replay_jobs[key]
 
     class ReviewHandler(BaseHTTPRequestHandler):
+        def selected_campaign(self, identifier: str | None) -> Path | None:
+            if identifier is None and len(campaign_by_id) == 1:
+                return next(iter(campaign_by_id.values()))
+            return campaign_by_id.get(identifier or "")
+
         def log_message(self, format: str, *args) -> None:
             return
 
@@ -366,10 +415,18 @@ def create_handler(campaign: Path, jobs: ReplayJobs):
             parsed = urlparse(self.path)
             if parsed.path == "/":
                 self._html(200, review_page())
+            elif parsed.path == "/api/campaigns":
+                self._json(200, {"campaigns": [
+                    {"id": name, "name": name} for name in campaign_by_id
+                ]})
             elif parsed.path == "/api/candidates":
                 try:
                     query = parse_qs(parsed.query)
-                    report = candidate_report(campaign)
+                    selected = self.selected_campaign(query.get("campaign", [None])[0])
+                    if selected is None:
+                        self._json(400, {"error": "Select a campaign"})
+                        return
+                    report = candidate_report(selected)
                     candidates = report["candidates"]
                     filters = {
                         "layout": query.get("layout", [None])[0],
@@ -384,16 +441,21 @@ def create_handler(campaign: Path, jobs: ReplayJobs):
                         row for row in candidates
                         if all(value is None or row[key] == value for key, value in filters.items())
                     ]
-                    self._json(200, {"campaign": campaign.name, "candidates": candidates})
+                    self._json(200, {"campaign": selected.name, "candidates": candidates})
                 except (OSError, ValueError, KeyError) as error:
                     self._json(500, {"error": str(error)})
             elif parsed.path.startswith("/api/cases/"):
                 pieces = parsed.path.strip("/").split("/")
                 if len(pieces) == 5:
                     try:
+                        query = parse_qs(parsed.query)
+                        selected = self.selected_campaign(query.get("campaign", [None])[0])
+                        if selected is None:
+                            self._json(400, {"error": "Select a campaign"})
+                            return
                         case = int(pieces[2])
                         attempt = int(pieces[4])
-                        self._json(200, candidate_detail(campaign, case, attempt))
+                        self._json(200, candidate_detail(selected, case, attempt))
                     except (ValueError, KeyError) as error:
                         self._json(404, {"error": str(error)})
                 else:
@@ -401,25 +463,38 @@ def create_handler(campaign: Path, jobs: ReplayJobs):
             elif parsed.path == "/api/jobs":
                 query = parse_qs(parsed.query)
                 try:
+                    selected = self.selected_campaign(query.get("campaign", [None])[0])
+                    if selected is None:
+                        self._json(400, {"error": "Select a campaign"})
+                        return
                     case = int(query["case"][0]) if query.get("case") else None
                     attempt = int(query["attempt"][0]) if query.get("attempt") else None
-                    self._json(200, {"jobs": jobs.all(case, attempt)})
+                    self._json(200, {"jobs": manager(selected).all(case, attempt)})
                 except ValueError as error:
                     self._json(400, {"error": str(error)})
             elif parsed.path.startswith("/api/jobs/"):
                 job_id = parsed.path.rsplit("/", 1)[-1]
                 try:
-                    self._json(200, jobs.get(job_id))
+                    query = parse_qs(parsed.query)
+                    selected = self.selected_campaign(query.get("campaign", [None])[0])
+                    if selected is None:
+                        self._json(400, {"error": "Select a campaign"})
+                        return
+                    self._json(200, manager(selected).get(job_id))
                 except KeyError:
                     self._json(404, {"error": "Job not found"})
             elif parsed.path == "/artifact":
                 query = parse_qs(parsed.query)
+                selected = self.selected_campaign(query.get("campaign", [None])[0])
+                if selected is None:
+                    self._json(400, {"error": "Select a campaign"})
+                    return
                 relative = query.get("path", [None])[0]
                 if not relative:
                     self._json(400, {"error": "path is required"})
                     return
-                target = (campaign / relative).resolve()
-                if not _within(campaign, target) or not target.is_file():
+                target = (selected / relative).resolve()
+                if not _within(selected, target) or not target.is_file():
                     self._json(404, {"error": "Artifact not found"})
                     return
                 content_type = mimetypes.guess_type(target.name)[0] or "application/octet-stream"
@@ -449,11 +524,15 @@ def create_handler(campaign: Path, jobs: ReplayJobs):
                     self._json(400, {"error": "Invalid review path"})
                     return
                 try:
+                    selected = self.selected_campaign(str(body.get("campaign")) if body.get("campaign") is not None else None)
+                    if selected is None:
+                        self._json(400, {"error": "Select a campaign"})
+                        return
                     case = int(pieces[2])
                     attempt = int(pieces[4])
-                    candidate = candidate_detail(campaign, case, attempt)["candidate"]
+                    candidate = candidate_detail(selected, case, attempt)["candidate"]
                     review = ManualReview(
-                        campaign=campaign.name,
+                        campaign=selected.name,
                         case=case,
                         attempt=attempt,
                         bundle=candidate["bundle"],
@@ -468,12 +547,16 @@ def create_handler(campaign: Path, jobs: ReplayJobs):
                         presentation_candidate=bool(body.get("presentation_candidate", False)),
                         video=body.get("video") or None,
                     )
-                    upsert_manual_review(campaign, review)
+                    upsert_manual_review(selected, review)
                     self._json(200, {"review": review.model_dump()})
                 except (ValidationError, ValueError, KeyError) as error:
                     self._json(400, {"error": str(error)})
             elif parsed.path == "/api/replays":
                 try:
+                    selected = self.selected_campaign(str(body.get("campaign")) if body.get("campaign") is not None else None)
+                    if selected is None:
+                        self._json(400, {"error": "Select a campaign"})
+                        return
                     case = int(body["case"])
                     attempt = int(body["attempt"])
                     bundle = str(body["bundle"])
@@ -481,19 +564,24 @@ def create_handler(campaign: Path, jobs: ReplayJobs):
                     video = bool(body.get("video", False))
                     if repeats < 1 or repeats > 3:
                         raise ValueError("replays must be between 1 and 3")
-                    job = jobs.create(case, attempt, bundle, repeats, video)
+                    job = manager(selected).create(case, attempt, bundle, repeats, video)
                     self._json(202, {"job": job})
                 except (KeyError, ValueError) as error:
                     self._json(400, {"error": str(error)})
             elif parsed.path.startswith("/api/jobs/") and parsed.path.endswith("/cancel"):
                 job_id = parsed.path.split("/")[-2]
                 try:
-                    self._json(200, {"job": jobs.cancel(job_id)})
+                    selected = self.selected_campaign(str(body.get("campaign")) if body.get("campaign") is not None else None)
+                    if selected is None:
+                        self._json(400, {"error": "Select a campaign"})
+                        return
+                    self._json(200, {"job": manager(selected).cancel(job_id)})
                 except KeyError:
                     self._json(404, {"error": "Job not found"})
             else:
                 self._json(404, {"error": "Not found"})
 
+    ReviewHandler.replay_jobs = replay_jobs
     return ReviewHandler
 
 
@@ -516,13 +604,15 @@ select,input,textarea,button{font:inherit;margin:4px 4px 4px 0;padding:8px}
 pre{max-height:280px;overflow:auto;background:#f2f4f7;padding:12px}
 label{display:block;margin-top:8px}
 </style>
-<header><strong>EnvFuzz campaign review</strong></header>
+<header><strong>EnvFuzz campaign review</strong> <select id="campaign"><option value="">Select a campaign</option></select></header>
 <main>
 <section id="queue">
 <div>
 <select id="layout"><option value="">All layouts</option><option>apartment</option><option>corridor</option><option>open_room</option></select>
 <select id="strategy"><option value="">All strategies</option><option>uniform</option><option>stratified</option><option>coverage</option></select>
-<select id="status"><option value="">All outcomes</option><option>timeout</option><option>mission_failed</option></select>
+<select id="status"><option value="">All outcomes</option><option>completed</option><option>timeout</option><option>mission_failed</option></select>
+<select id="sort_by"><option value="case">Sort: case</option><option value="sim_duration">Simulation duration</option></select>
+<select id="sort_order"><option value="asc">Ascending</option><option value="desc">Descending</option></select>
 <select id="review_status"><option value="">All review states</option><option>unreviewed</option><option>reviewing</option><option>confirmed</option><option>rejected</option></select>
 <select id="failure_category"><option value="">All categories</option><option>unknown</option><option>planning</option><option>localization</option><option>perception</option><option>control</option><option>recovery</option><option>infrastructure</option><option>oracle</option><option>scenario</option></select>
 <select id="confidence"><option value="">All confidence</option><option>low</option><option>medium</option><option>high</option></select>
@@ -534,16 +624,40 @@ label{display:block;margin-top:8px}
 </main>
 <script>
 const escapeHtml=(s)=>String(s??"").replace(/[&<>"']/g,c=>({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]));
-let activeCase=null,activeAttempt=null;
+let activeCase=null,activeAttempt=null,queueRequest=0,detailRequest=0;
+const campaignId=()=>document.getElementById("campaign").value;
+const campaignQuery=()=>`campaign=${encodeURIComponent(campaignId())}`;
+async function loadCampaigns(){
+ const select=document.getElementById("campaign");
+ try{
+  const response=await fetch("/api/campaigns"), data=await response.json();
+  const campaigns=Array.isArray(data.campaigns)?data.campaigns:[];
+  select.innerHTML='<option value="">Select a campaign</option>'+campaigns.map(c=>`<option value="${escapeHtml(c.id)}">${escapeHtml(c.name)}</option>`).join("");
+  if(campaigns.length===1) select.value=campaigns[0].id;
+  if(campaigns.length===0) document.getElementById("candidates").textContent="No campaigns found. Choose a directory containing campaign folders with results.sqlite3.";
+  else if(campaigns.length>1) document.getElementById("candidates").textContent="Select a campaign to load its review queue.";
+  if(select.value) loadCandidates();
+ }catch(error){document.getElementById("candidates").textContent=`Could not load campaigns: ${escapeHtml(error.message||String(error))}`;}
+}
 async function loadCandidates(){
+ const request=++queueRequest, selectedCampaign=campaignId();
  const element=document.getElementById("candidates");
+ if(!selectedCampaign){activeCase=null;activeAttempt=null;document.getElementById("detail").innerHTML="<h2>Select a campaign</h2>";return;}
  element.innerHTML="Loading...";
  const filters=["layout","strategy","status","review_status","failure_category","confidence","reproducibility"].map(id=>{const v=document.getElementById(id).value;return v?`${id}=${encodeURIComponent(v)}`:""});
  try{
-  const response=await fetch("/api/candidates"+(filters.filter(Boolean).length?"?"+filters.filter(Boolean).join("&"):""));
+  const response=await fetch("/api/candidates?"+[campaignQuery(),...filters.filter(Boolean)].join("&"));
   if(!response.ok) throw new Error(`Candidate request failed (${response.status})`);
   const data=await response.json();
-  const candidates=Array.isArray(data.candidates)?data.candidates:[];
+  if(request!==queueRequest||selectedCampaign!==campaignId()) return;
+  let candidates=Array.isArray(data.candidates)?data.candidates:[];
+  const sort=document.getElementById("sort_by"), previous=sort.value;
+  const metricKeys=[...new Set(candidates.flatMap(c=>Object.entries(c.metrics||{}).filter(([,v])=>typeof v==="number"&&Number.isFinite(v)).map(([k])=>k)))].sort();
+  sort.innerHTML='<option value="case">Sort: case</option><option value="sim_duration">Simulation duration</option>'+metricKeys.map(k=>`<option value="metric:${escapeHtml(k)}">Metric: ${escapeHtml(k)}</option>`).join("");
+  if([...sort.options].some(o=>o.value===previous)) sort.value=previous;
+  const sortValue=c=>sort.value==="sim_duration"?c.sim_duration:sort.value.startsWith("metric:")?(c.metrics||{})[sort.value.slice(7)]:c.case;
+  const direction=document.getElementById("sort_order").value==="desc"?-1:1;
+  candidates.sort((a,b)=>{const x=sortValue(a),y=sortValue(b);if(x==null&&y==null)return a.case-b.case;if(x==null)return 1;if(y==null)return -1;return (x-y)*direction||a.case-b.case||a.attempt-b.attempt});
   element.innerHTML=candidates.map(c=>`<div class="candidate" data-case="${c.case}" data-attempt="${c.attempt}">
   <strong>Case ${c.case}, attempt ${c.attempt}</strong><br>
   <span class="status">${escapeHtml(c.status)}</span> ${escapeHtml(c.layout)} / ${escapeHtml(c.strategy)}<br>
@@ -555,13 +669,15 @@ async function loadCandidates(){
  }
 }
 async function openCandidate(caseId,attempt){
+ const request=++detailRequest, selectedCampaign=campaignId();
  activeCase=caseId;activeAttempt=attempt;
  document.querySelectorAll(".candidate").forEach(el=>el.classList.toggle("selected",+el.dataset.case===caseId&&+el.dataset.attempt===attempt));
- const d=await fetch(`/api/cases/${caseId}/attempts/${attempt}`).then(r=>r.json());
+ const d=await fetch(`/api/cases/${caseId}/attempts/${attempt}?${campaignQuery()}`).then(r=>r.json());
+ if(request!==detailRequest||selectedCampaign!==campaignId()) return;
  if(d.error){document.getElementById("detail").innerHTML=escapeHtml(d.error);return;}
  const c=d.candidate,r=d.review||{};
- const artifact=(name,label)=>d.artifacts[name]?`<a href="/artifact?path=${encodeURIComponent(c.bundle+"/"+(name==="diagnostics"?"diagnostics.html":name==="trajectory"?"trajectory.svg":name==="logs"?"logs.txt":name==="video_metadata"?"video.json":"video.json"))}" target="_blank">${label}</a>`:"";
- const videoArtifact=d.artifacts.video?`<p><video controls style="max-width:100%"><source src="/artifact?path=${encodeURIComponent(c.bundle+"/episode.mp4")}" type="video/mp4"></video></p>`:"";
+ const artifact=(name,label)=>d.artifacts[name]?`<a href="/artifact?${campaignQuery()}&path=${encodeURIComponent(c.bundle+"/"+(name==="diagnostics"?"diagnostics.html":name==="trajectory"?"trajectory.svg":name==="logs"?"logs.txt":name==="video_metadata"?"video.json":"video.json"))}" target="_blank">${label}</a>`:"";
+ const videoArtifact=d.artifacts.video?`<p><video controls style="max-width:100%"><source src="/artifact?${campaignQuery()}&path=${encodeURIComponent(c.bundle+"/episode.mp4")}" type="video/mp4"></video></p>`:"";
  const videoStatus=d.video?`<p>Video: ${escapeHtml(d.video.status)}${d.video.reason?" — "+escapeHtml(d.video.reason):""} ${artifact("video_metadata","metadata")}</p>`:`<p>Video: not recorded</p>`;
  document.getElementById("detail").innerHTML=`<h2>Case ${c.case}, attempt ${c.attempt}</h2>
  <p><span class="status">${escapeHtml(c.status)}</span> ${escapeHtml(c.layout)} / ${escapeHtml(c.strategy)}</p>
@@ -602,6 +718,7 @@ async function saveReview(event,caseId,attempt){
  const body={};
  for(const id of ["review_status","failure_category","root_cause_category","confidence","reproducibility","evidence_summary"]) body[id]=document.getElementById(id).value;
  body.presentation_candidate=document.getElementById("presentation_candidate").checked;
+ body.campaign=campaignId();
  const response=await fetch(`/api/cases/${caseId}/attempts/${attempt}/review`,{method:"POST",headers:{'Content-Type':'application/json'},body:JSON.stringify(body)});
  const data=await response.json();alert(data.error||"Review saved");
  loadCandidates();
@@ -609,7 +726,7 @@ async function saveReview(event,caseId,attempt){
 async function startReplay(caseId,attempt,bundle){
  const jobs=document.getElementById("jobs");
  if(jobs) jobs.innerHTML="<div><b>Starting replay...</b></div>";
- const body={case:caseId,attempt,bundle,repeats:+document.getElementById("repeats").value,video:document.getElementById("video").checked};
+ const body={campaign:campaignId(),case:caseId,attempt,bundle,repeats:+document.getElementById("repeats").value,video:document.getElementById("video").checked};
  try{
   const response=await fetch("/api/replays",{method:"POST",headers:{'Content-Type':'application/json'},body:JSON.stringify(body)});
   const data=await response.json();
@@ -630,15 +747,20 @@ async function startReplay(caseId,attempt,bundle){
 async function refreshJobs(){
  const el=document.getElementById("jobs");if(!el)return;
  if(activeCase===null||activeAttempt===null)return;
+ const selectedCampaign=campaignId(), caseId=activeCase, attempt=activeAttempt;
  try{
-  const response=await fetch(`/api/jobs?case=${activeCase}&attempt=${activeAttempt}`);
+  const response=await fetch(`/api/jobs?${campaignQuery()}&case=${caseId}&attempt=${attempt}`);
   const data=await response.json();
-  el.innerHTML=data.jobs.map(j=>`<div><b>Replay ${j.id}</b>: ${escapeHtml(j.state)} ${j.error?"- "+escapeHtml(j.error):""}<br>${j.results.map(x=>`${x.repeat}: ${escapeHtml(x.status)} <a href="/artifact?path=${encodeURIComponent(x.bundle+"/result.json")}" target="_blank">result</a> ${j.video?`<a href="/artifact?path=${encodeURIComponent(x.bundle+"/video.json")}" target="_blank">video status</a> <a href="/artifact?path=${encodeURIComponent(x.bundle+"/episode.mp4")}" target="_blank">video</a>`:""}`).join("<br>")}</div>`).join("")||"No replay jobs";
+  if(selectedCampaign!==campaignId()||caseId!==activeCase||attempt!==activeAttempt)return;
+  el.innerHTML=data.jobs.map(j=>`<div><b>Replay ${j.id}</b>: ${escapeHtml(j.state)} ${j.error?"- "+escapeHtml(j.error):""}<br>${j.results.map(x=>`${x.repeat}: ${escapeHtml(x.status)} <a href="/artifact?${campaignQuery()}&path=${encodeURIComponent(x.bundle+"/result.json")}" target="_blank">result</a> ${j.video?`<a href="/artifact?${campaignQuery()}&path=${encodeURIComponent(x.bundle+"/video.json")}" target="_blank">video status</a> <a href="/artifact?${campaignQuery()}&path=${encodeURIComponent(x.bundle+"/episode.mp4")}" target="_blank">video</a>`:""}`).join("<br>")}</div>`).join("")||"No replay jobs";
  }catch(error){
   el.innerHTML=`<div><b>Could not load replay jobs:</b> ${escapeHtml(error.message||String(error))}</div>`;
  }
 }
 ["layout","strategy","status","review_status","failure_category","confidence","reproducibility"].forEach(id=>document.getElementById(id).onchange=loadCandidates);
-loadCandidates();setInterval(refreshJobs,2000);
+document.getElementById("sort_by").onchange=loadCandidates;
+document.getElementById("sort_order").onchange=loadCandidates;
+document.getElementById("campaign").onchange=()=>{activeCase=null;activeAttempt=null;detailRequest++;document.getElementById("detail").innerHTML="<h2>Select a candidate</h2>";loadCandidates();};
+loadCampaigns();setInterval(refreshJobs,2000);
 </script>
 </html>"""

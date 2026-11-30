@@ -43,12 +43,49 @@ def _durable_view(root: Path) -> dict:
             continue
         has_result = (attempt / "bundle" / "result.json").is_file() or (attempt / "result.json").is_file()
         uncommitted += has_result and (int(match[1]), int(match[2])) not in finished
+    diagnostics = ClaimStore(root).diagnostics()
+    exhausted_startup = sum(
+        job["state"] == "exhausted"
+        and any(
+            attempt["classification"] == "infrastructure"
+            and (attempt["reason"] or "").startswith(
+                ("navigation_startup_unavailable:", "goal_transform_unavailable:", "map_bounds_unavailable:")
+            )
+            for attempt in job["attempts"]
+        )
+        for job in diagnostics["jobs"]
+    )
     return {
         "authoritative": {case: entry["authoritative_attempt"] for case, entry in entries.items()},
         "duplicates": sum(record["classification"] == "behavior" and record["attempt"] != entry["authoritative_attempt"]
                           for entry in entries.values() for record in entry["finished"]),
         "uncommitted": uncommitted,
+        "exhausted_startup_jobs": exhausted_startup,
+        "exhausted_jobs": diagnostics["counts"]["exhausted"],
     }
+
+
+def _startup_reason(root: Path, bundle: str) -> str | None:
+    path = root / bundle / "result.json"
+    if not path.is_file():
+        path = root / bundle / "bundle" / "result.json"
+    if not path.is_file():
+        return None
+    try:
+        result = EpisodeResult.model_validate_json(path.read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return None
+    if result.reason_code:
+        return result.reason_code
+    if result.reason:
+        for code in (
+            "navigation_startup_unavailable",
+            "goal_transform_unavailable",
+            "map_bounds_unavailable",
+        ):
+            if result.reason.startswith(f"{code}:"):
+                return code
+    return None
 
 
 def _index_rows(root: Path) -> list[tuple]:
@@ -71,16 +108,25 @@ def analyze_campaign(root: Path, output: Path) -> dict:
     plan = json.loads((root / "plan.json").read_text(encoding="utf-8"))
     by_strategy = {method: [] for method in plan["manifest"]["methods"]}
     infrastructure, interrupted = Counter(), Counter()
+    startup_infrastructure, startup_exhausted = Counter(), Counter()
+    behavior_cases, startup_cases = {method: set() for method in by_strategy}, {method: set() for method in by_strategy}
     for strategy, classification, status, bundle, layout, case, attempt in _index_rows(root):
         if classification == "behavior":
             if authoritative is not None and authoritative.get(case) != attempt:
                 continue
+            behavior_cases[strategy].add(case)
             if not by_strategy[strategy] or by_strategy[strategy][-1][-1] != case:
                 by_strategy[strategy].append((status, bundle, layout, case))
         elif classification == "infrastructure":
             infrastructure[strategy] += 1
+            reason_code = _startup_reason(root, bundle)
+            if reason_code is not None:
+                startup_infrastructure[strategy] += 1
+                startup_cases[strategy].add(case)
         else:
             interrupted[strategy] += 1
+    for strategy in by_strategy:
+        startup_exhausted[strategy] = len(startup_cases[strategy] - behavior_cases[strategy])
     layout_counts = [Counter(row[2] for row in rows) for rows in by_strategy.values()]
     shared = {layout: min(counts[layout] for counts in layout_counts)
               for layout in plan["manifest"]["layouts"]}
@@ -104,11 +150,16 @@ def analyze_campaign(root: Path, output: Path) -> dict:
             coverage.add((layout, challenge.get("width_bin"), challenge.get("clutter_count"),
                           challenge.get("goal_distance_bin")))
             curve.append(len(seen))
-        summaries[strategy] = {
+        summary = {
             "completed_behavior_episodes": len(rows), "infrastructure_attempts": infrastructure[strategy],
             "interrupted_attempts": interrupted[strategy], "outcomes": dict(Counter(selected)),
             "covered_categories": len(coverage), "distinct_cases_by_episode": curve,
         }
+        if startup_infrastructure[strategy]:
+            summary["startup_infrastructure_attempts"] = startup_infrastructure[strategy]
+        if startup_exhausted[strategy]:
+            summary["startup_infrastructure_exhausted_jobs"] = startup_exhausted[strategy]
+        summaries[strategy] = summary
     report = {
         "shared_budget": budget, "shared_budget_by_layout": shared, "strategies": summaries,
         "case_definition": "layout, mission status, map-error flag, terminal position rounded to one-meter grid",
@@ -117,12 +168,15 @@ def analyze_campaign(root: Path, output: Path) -> dict:
     }
     if durable is not None:
         selected_cases = {row[-1] for rows in by_strategy.values() for row in rows}
-        report["durable_ledger"] = {
+        durable_ledger = {
             "authoritative_cases": len(selected_cases),
             "incomplete_cases": sorted(set(range(1, len(plan["cases"]) + 1)) - selected_cases),
             "duplicate_behavior_attempts": durable["duplicates"],
             "uncommitted_bundles": durable["uncommitted"],
         }
+        if durable["exhausted_startup_jobs"]:
+            durable_ledger["startup_infrastructure_exhausted_jobs"] = durable["exhausted_startup_jobs"]
+        report["durable_ledger"] = durable_ledger
     output.parent.mkdir(parents=True, exist_ok=True)
     output.write_text(json.dumps(report, indent=2) + "\n", encoding="utf-8")
     return report

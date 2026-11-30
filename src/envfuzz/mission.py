@@ -373,6 +373,8 @@ class Mission(Node):
         state = None
         startup_sim_start = None
         transform_unavailable = False
+        transform_ready = False
+        lifecycle_ready = False
         while True:
             self.spin(launch)
             current_time = self.now()
@@ -380,6 +382,40 @@ class Mission(Node):
                 startup_sim_start = current_time
             if startup_sim_start is not None and current_time - startup_sim_start >= timeout:
                 code = "goal_transform_unavailable" if transform_unavailable else "navigation_startup_unavailable"
+                try:
+                    action_server_ready = self.client.server_is_ready()
+                except (AttributeError, RuntimeError):
+                    action_server_ready = False
+                try:
+                    lifecycle_service_ready = self.lifecycle.service_is_ready()
+                except (AttributeError, RuntimeError):
+                    lifecycle_service_ready = False
+                readiness = {
+                    "phase": "startup",
+                    "reason_code": code,
+                    "observed_sim_time": current_time,
+                    "startup_deadline_s": timeout,
+                    "clock_ready": current_time > 0,
+                    "odometry_ready": self.origin is not None,
+                    "map_ready": self.latest_slam_map is not None,
+                    "slam_map_ready": self.latest_slam_map is not None,
+                    "navigation_map_ready": self.latest_map is not None,
+                    "transform_ready": transform_ready,
+                    "action_server_ready": action_server_ready,
+                    "lifecycle_service_ready": lifecycle_service_ready,
+                    "lifecycle_ready": lifecycle_ready,
+                    "observed": {
+                        "clock": current_time > 0,
+                        "odometry": self.origin is not None,
+                        "map": self.latest_slam_map is not None,
+                        "transform": transform_ready,
+                        "action_server": action_server_ready,
+                        "lifecycle": lifecycle_ready,
+                    },
+                }
+                (self.output / "startup-readiness.json").write_text(
+                    json.dumps(readiness, indent=2, sort_keys=True) + "\n", encoding="utf-8",
+                )
                 (self.output / "map-bounds-failure.json").write_text(json.dumps({
                     "reason_code": code,
                     "requested_goal": goals[0] if goals else None,
@@ -394,8 +430,10 @@ class Mission(Node):
                     "mission_real_time_factor": None, "position_rmse_m": None,
                 }, indent=2) + "\n", encoding="utf-8")
                 return {
-                    "status": "mission_failed", "classification": "behavior",
+                    "status": "mission_failed", "classification": "infrastructure",
                     "reason": f"{code}: navigation transform was not ready before the simulation deadline",
+                    "reason_code": code,
+                    "startup_readiness": readiness,
                     "sim_duration": max(0.0, current_time - startup_sim_start),
                 }
             if self.now() > 0 and self.origin is not None:
@@ -405,8 +443,10 @@ class Mission(Node):
                         initial = self.transforms.lookup_transform("map", "base_footprint", Time()).transform
                     except TransformException:
                         transform_unavailable = True
+                        transform_ready = False
                     else:
                         transform_unavailable = False
+                        transform_ready = True
                         if self.pad_navigation_map and self.map_anchor is None:
                             self.map_anchor = self.origin
                             map_offset = yaw(initial.rotation) - self.map_anchor.yaw
@@ -425,12 +465,15 @@ class Mission(Node):
                 initial = self.transforms.lookup_transform("map", "base_footprint", Time()).transform
             except TransformException:
                 transform_unavailable = True
+                transform_ready = False
                 continue
             transform_unavailable = False
+            transform_ready = True
             if state is None and self.lifecycle.service_is_ready():
                 state = self.lifecycle.call_async(GetState.Request())
             elif state is not None and state.done():
                 if state.result().current_state.id == State.PRIMARY_STATE_ACTIVE:
+                    lifecycle_ready = True
                     break
                 state = None
         self.started = self.now()
@@ -495,7 +538,43 @@ class Mission(Node):
             (self.output / "map-bounds-failure.json").write_text(
                 json.dumps(details, indent=2, sort_keys=True) + "\n", encoding="utf-8"
             )
-            return finish("mission_failed", f"{code}: requested goal {goal} is not covered by the active map")
+            reason = f"{code}: requested goal {goal} is not covered by the active map"
+            if code == "map_bounds_unavailable":
+                readiness = {
+                    "phase": "startup",
+                    "reason_code": code,
+                    "observed_sim_time": self.now(),
+                    "startup_deadline_s": timeout,
+                    "clock_ready": self.now() > 0,
+                    "odometry_ready": self.origin is not None,
+                    "map_ready": self.latest_slam_map is not None,
+                    "slam_map_ready": self.latest_slam_map is not None,
+                    "navigation_map_ready": self.latest_map is not None,
+                    "transform_ready": self.map_origin is not None,
+                    "action_server_ready": self.client.server_is_ready(),
+                    "lifecycle_service_ready": self.lifecycle.service_is_ready(),
+                    "lifecycle_ready": True,
+                    "observed": {
+                        "clock": self.now() > 0,
+                        "odometry": self.origin is not None,
+                        "map": self.latest_slam_map is not None,
+                        "transform": self.map_origin is not None,
+                        "action_server": self.client.server_is_ready(),
+                        "lifecycle": True,
+                    },
+                }
+                (self.output / "startup-readiness.json").write_text(
+                    json.dumps(readiness, indent=2, sort_keys=True) + "\n", encoding="utf-8",
+                )
+                return {
+                    "status": "mission_failed",
+                    "classification": "infrastructure",
+                    "reason": reason,
+                    "reason_code": code,
+                    "startup_readiness": readiness,
+                    "sim_duration": max(0.0, self.now() - self.started),
+                }
+            return finish("mission_failed", reason)
 
         reached = 0
         for goal in goals:

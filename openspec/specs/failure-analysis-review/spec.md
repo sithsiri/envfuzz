@@ -62,13 +62,25 @@ from confirmed navigation behavior failures.
 
 ### Requirement: Provide an interactive local campaign reviewer
 The system SHALL provide a loopback-first web review interface through the
-EnvFuzz CLI.
+EnvFuzz CLI that can review either one campaign or a selectable collection of
+campaigns.
 
 #### Scenario: An operator starts the reviewer
 - **WHEN** the operator runs `envfuzz review CAMPAIGN --serve`
 - **THEN** the system opens or prints a local browser URL
 - **AND** the interface presents behavior-failure candidates derived from the
   campaign evidence
+
+#### Scenario: An operator starts the reviewer for a campaign collection
+- **WHEN** the operator runs `envfuzz review DIRECTORY --serve` with a directory containing campaign directories
+- **THEN** the system opens or prints a local browser URL
+- **AND** the interface lists eligible campaigns for selection
+- **AND** selecting a campaign loads candidates derived from that campaign's evidence
+
+#### Scenario: A selected campaign scopes review operations
+- **WHEN** the operator changes the selected campaign
+- **THEN** candidates, details, reviews, artifacts, and replay jobs are read or written only within that campaign
+- **AND** campaign-specific UI state is refreshed for the newly selected campaign
 
 #### Scenario: An operator filters the review queue
 - **WHEN** the operator filters by layout, strategy, outcome, review status,

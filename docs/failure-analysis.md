@@ -123,6 +123,18 @@ behavior-failure queue, and lets you inspect evidence and update manual-review
 state. Each queue entry includes simulation duration from the original result.
 Use `--no-open` for a terminal-only workflow.
 
+To select a campaign in the reviewer, pass the directory containing campaign
+directories. The reviewer lists immediate child directories with a
+`results.sqlite3` campaign index; select one in the page to load its queue,
+reviews, evidence, and replay jobs:
+
+```sh
+envfuzz review runs --serve
+```
+
+Passing one campaign directory as before continues to open that campaign
+directly.
+
 Replay jobs are available from candidate detail pages:
 
 ```sh

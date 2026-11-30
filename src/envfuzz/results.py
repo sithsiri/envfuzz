@@ -48,6 +48,8 @@ class EpisodeResult(BaseModel):
     wall_duration: float = 0.0
     real_time_factor: float | None = None
     reason: str | None = None
+    reason_code: str | None = None
+    startup_readiness: dict[str, Any] | None = None
     baseline_sha256: str | None = None
 
 

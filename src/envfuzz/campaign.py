@@ -110,7 +110,11 @@ def _save_summary(path: Path, rows: list[dict]) -> None:
     temporary.replace(path)
 
 
-def run_campaign(manifest: Campaign, cases: list[Case], output: Path, video: bool = False) -> bool:
+def run_campaign(
+    manifest: Campaign, cases: list[Case], output: Path, video: bool = False, retries: int = 2,
+) -> bool:
+    if retries < 0:
+        raise ValueError("Retries must be nonnegative")
     reject_durable_ledger(output)
     rows = []
     for index, case in enumerate(cases, 1):
@@ -121,17 +125,38 @@ def run_campaign(manifest: Campaign, cases: list[Case], output: Path, video: boo
         result = None
         if result_file.is_file():
             result = EpisodeResult.model_validate_json(result_file.read_text(encoding="utf-8"))
+        infrastructure_failures = sum(
+            EpisodeResult.model_validate_json(
+                (attempt_dir / "result.json").read_text(encoding="utf-8")
+            ).classification == "infrastructure"
+            for attempt_dir in attempts
+            if (attempt_dir / "result.json").is_file()
+        )
         if result is None or result.classification != "behavior":
+            if infrastructure_failures > retries:
+                rows.append(_summary_row(index, case, output, attempt, result))
+                _save_summary(output / "results.csv", rows)
+                return False
             if attempts:
                 attempt = directory / f"attempt-{int(attempt.name.split('-')[-1]) + 1:06d}"
-            if video:
-                from .episode_video import finish_video_capture, start_video_capture
-                capture = start_video_capture(attempt)
-            else:
-                capture = None
-            result = run_gazebo(case.scenario, attempt, manifest.timeout, manifest.watchdog)
-            if capture is not None:
-                finish_video_capture(attempt, capture)
+            while result is None or result.classification == "infrastructure":
+                if infrastructure_failures > retries:
+                    break
+                if video:
+                    from .episode_video import finish_video_capture, start_video_capture
+                    capture = start_video_capture(attempt)
+                else:
+                    capture = None
+                result = run_gazebo(case.scenario, attempt, manifest.timeout, manifest.watchdog)
+                if capture is not None:
+                    finish_video_capture(attempt, capture)
+                if result.classification == "infrastructure":
+                    infrastructure_failures += 1
+                    if infrastructure_failures <= retries:
+                        number = int(attempt.name.split("-")[-1]) + 1
+                        attempt = directory / f"attempt-{number:06d}"
+                        continue
+                break
         rows.append(_summary_row(index, case, output, attempt, result))
         _save_summary(output / "results.csv", rows)
         if result.classification != "behavior":

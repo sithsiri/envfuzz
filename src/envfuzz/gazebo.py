@@ -94,9 +94,9 @@ def run_gazebo(
               "simulation_profile": resolved_profile, "keepout_filter": keepout_filter}
     if params_file is not None:
         shutil.copyfile(params_file, output / "nav2.yaml")
+    (output / "oracle.yaml").write_text(oracle.model_dump_json(indent=2), encoding="utf-8")
     if baseline_file is not None:
         shutil.copyfile(baseline_file, output / "baseline.json")
-        (output / "oracle.yaml").write_text(oracle.model_dump_json(indent=2), encoding="utf-8")
     if profile is not None:
         (output / "profile.yaml").write_text(profile.model_dump_json(indent=2, exclude_none=True), encoding="utf-8")
     environment = os.environ.copy()

@@ -340,6 +340,32 @@ def validate_scenario(scenario: Scenario, clearance: float = 0.35) -> list[str]:
     return violations
 
 
+def validate_generated_scenario(scenario: Scenario, clearance: float = 0.40) -> list[str]:
+    """Apply physical validation and clearance-aware route checks to generated candidates.
+
+    Authored scenarios are validated with :func:`validate_scenario` and remain
+    unaffected. A base scenario may explicitly set ``challenge.allow_unreachable``
+    to preserve an adversarial route; generated candidates retain that choice and
+    record that the reachability filter was bypassed.
+    """
+    allow_unreachable = scenario.challenge.get("allow_unreachable") is True
+    challenge = dict(scenario.challenge)
+    # Generated reachability gets its own clearance and stable blocker
+    # diagnostics below; do not let the authored-scenario route check mask it.
+    challenge.pop("require_reachable", None)
+    candidate = scenario.model_copy(update={"challenge": challenge})
+
+    # Keep physical overlap and timeline validation, but let the generated
+    # reachability check below apply the full robot clearance.
+    violations = validate_scenario(candidate, clearance=0.0)
+    if violations or allow_unreachable:
+        return violations
+
+    from .maps import generated_reachability_violations
+
+    return generated_reachability_violations(candidate, clearance=clearance)
+
+
 def _inside(x: float, y: float, polygon: list[tuple[float, float]]) -> bool:
     inside = False
     for (x1, y1), (x2, y2) in zip(polygon, polygon[1:] + polygon[:1]):

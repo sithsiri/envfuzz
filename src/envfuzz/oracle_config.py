@@ -26,7 +26,7 @@ class OracleConfig(BaseModel):
         "T4": Tier(label="Restricted area", points=4),
     })
     stuck_displacement_m: float = Field(default=0.05, ge=0)
-    stuck_window_s: float = Field(default=5, gt=0)
+    stuck_window_s: float = Field(default=10, gt=0)
     position_window_s: float = Field(default=1, gt=0)
     min_map_coverage: float = Field(default=0.2, ge=0, le=1)
     recovery_count: int = Field(default=3, ge=1)

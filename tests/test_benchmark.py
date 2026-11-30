@@ -2,7 +2,7 @@ import csv
 from pathlib import Path
 
 from envfuzz.benchmark import route_exists, sample_scenarios
-from envfuzz.campaign import prepare_campaign, run_campaign
+from envfuzz.campaign import Campaign, prepare_campaign, run_campaign
 from envfuzz.claims import ClaimStore
 from envfuzz.results import EpisodeResult
 from envfuzz.scenario import Pose, Scenario, ScenarioObject, Size
@@ -18,6 +18,13 @@ def test_reachability_detects_a_wall_to_wall_barrier():
     assert not route_exists(scenario)
     scenario.objects.clear()
     assert route_exists(scenario)
+
+
+def test_campaign_mission_defaults_are_120_simulation_seconds_and_300_wall_seconds():
+    campaign = Campaign(layouts=["corridor"], methods=["uniform"], seeds=[1], episodes_per_cell=1)
+
+    assert campaign.timeout == 120
+    assert campaign.watchdog == 300
 
 
 def test_stratified_sampler_visits_each_stratum_once_and_repeats():

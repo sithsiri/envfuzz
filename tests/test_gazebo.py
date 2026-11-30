@@ -1,4 +1,5 @@
 import json
+import math
 import os
 from pathlib import Path
 import subprocess
@@ -6,12 +7,14 @@ import sys
 from xml.etree import ElementTree as ET
 
 import pytest
+import yaml
 from typer.testing import CliRunner
 
 from envfuzz.cli import app
 from envfuzz.gazebo import _prepare_review_gui_config, run_gazebo
+from envfuzz.map_bounds import MapBounds
 from envfuzz.report import render_report
-from envfuzz.scenario import Pose, Scenario, load_scenario, validate_scenario
+from envfuzz.scenario import Pose, Scenario, load_scenario
 
 
 def test_review_gui_camera_frames_the_scenario_bounds(tmp_path):
@@ -93,7 +96,7 @@ print('worker log')
 def test_headless_example_mission(tmp_path):
     scenario = load_scenario(Path(__file__).resolve().parents[1] / "examples" / "scenario.yaml")
     output = tmp_path / "run"
-    result = run_gazebo(scenario, output, timeout=40, watchdog=90)
+    result = run_gazebo(scenario, output, timeout=120, watchdog=300)
     assert result.status == "completed", (output / "logs.txt").read_text()
     assert result.sim_duration > 0
     metrics = json.loads((output / "metrics.json").read_text())
@@ -106,23 +109,39 @@ def test_headless_example_mission(tmp_path):
 
 @pytest.mark.integration
 @pytest.mark.skipif(os.environ.get("ENVFUZZ_GAZEBO_TEST") != "1", reason="requires ROS 2 and Gazebo")
-def test_goal_outside_generated_map_is_not_dispatched(tmp_path):
+def test_valid_goal_beyond_initial_slam_extent_uses_padded_navigation_map(tmp_path):
     scenario = Scenario(
-        goals=[Pose(x=50.0, y=0.0)],
-        world={"min_x": -60.0, "max_x": 60.0, "min_y": -10.0, "max_y": 10.0},
+        goals=[Pose(x=11.5, y=0.0)],
+        world={"min_x": -5.0, "max_x": 12.0, "min_y": -2.0, "max_y": 2.0},
     )
-    assert validate_scenario(scenario) == []
 
     output = tmp_path / "out-of-map"
     result = run_gazebo(scenario, output, timeout=30, watchdog=90)
 
-    assert result.status == "mission_failed"
-    assert result.reason.startswith("navigation_goal_outside_map:")
-    details = json.loads((output / "map-bounds-failure.json").read_text())
-    assert details["reason_code"] == "navigation_goal_outside_map"
-    assert details["requested_goal"]["x"] == 50.0
-    assert details["observed_bounds"] is not None
-    assert json.loads((output / "result.json").read_text())["reason"] == result.reason
+    assert result.status in {"completed", "mission_failed", "timeout"}
+    assert not (output / "map-bounds-failure.json").exists()
+    metadata = json.loads((output / "navigation-map.json").read_text())
+    raw = json.loads((output / "slam-map.json").read_text())
+    assert metadata["navigation"]["origin_x"] < metadata["source"]["origin_x"]
+    assert metadata["navigation"]["width"] > metadata["source"]["width"]
+    assert (raw["width"], raw["height"]) == (metadata["source"]["width"], metadata["source"]["height"])
+
+
+@pytest.mark.integration
+@pytest.mark.skipif(os.environ.get("ENVFUZZ_GAZEBO_TEST") != "1", reason="requires ROS 2 and Gazebo")
+def test_oversized_navigation_map_stops_before_goal_dispatch(tmp_path, monkeypatch):
+    monkeypatch.setenv("ENVFUZZ_NAVIGATION_MAP_MAX_CELLS", "10")
+    scenario = Scenario()
+    output = tmp_path / "oversized-map"
+
+    result = run_gazebo(scenario, output, timeout=30, watchdog=90)
+
+    assert result.status == "simulator_failed"
+    assert result.reason.startswith("navigation_map_size_limit_exceeded:")
+    failure = json.loads((output / "map-size-failure.json").read_text())
+    assert failure["reason_code"] == "navigation_map_size_limit_exceeded"
+    assert "cells; limit is 10" in failure["detail"]
+    assert json.loads((output / "metrics.json").read_text())["goals_reached"] == 0
 
 
 @pytest.mark.integration
@@ -136,3 +155,49 @@ def test_in_bounds_multi_goal_mission_dispatches_all_goals(tmp_path):
     assert result.status == "completed", (output / "logs.txt").read_text()
     metrics = json.loads((output / "metrics.json").read_text())
     assert metrics["goals_reached"] == 2
+
+
+@pytest.mark.integration
+@pytest.mark.skipif(os.environ.get("ENVFUZZ_GAZEBO_TEST") != "1", reason="requires ROS 2 and Gazebo")
+def test_case_378_goal_is_covered_by_scenario_sized_navigation_map(tmp_path):
+    fixture = Path(__file__).parent / "fixtures" / "case-000378.json"
+    scenario = Scenario.model_validate_json(fixture.read_text(encoding="utf-8"))
+    output = tmp_path / "case-000378"
+
+    result = run_gazebo(scenario, output, timeout=120, watchdog=300)
+
+    assert result.status != "simulator_failed", (output / "logs.txt").read_text()
+    assert not (output / "map-bounds-failure.json").exists()
+    metadata = json.loads((output / "navigation-map.json").read_text(encoding="utf-8"))
+    bounds = MapBounds(
+        width=metadata["navigation"]["width"], height=metadata["navigation"]["height"],
+        resolution=metadata["navigation"]["resolution"],
+        origin_x=metadata["navigation"]["origin_x"], origin_y=metadata["navigation"]["origin_y"],
+        origin_yaw=metadata["navigation"]["origin_yaw"],
+    )
+    alignment = json.loads((output / "map-alignment.json").read_text(encoding="utf-8"))
+    map_anchor = alignment["map_anchor"]
+    world_anchor = alignment["world_anchor"]
+    goal = scenario.goals[0]
+    dx, dy = goal.x - world_anchor["x"], goal.y - world_anchor["y"]
+    cosine, sine = math.cos(map_anchor["yaw_offset"]), math.sin(map_anchor["yaw_offset"])
+    map_goal = (
+        map_anchor["x"] + dx * cosine - dy * sine,
+        map_anchor["y"] + dx * sine + dy * cosine,
+    )
+    assert bounds.contains(*map_goal)
+
+    params = yaml.safe_load((output / "nav2.yaml").read_text(encoding="utf-8"))
+    global_settings = params["global_costmap"]["global_costmap"]["ros__parameters"]
+    local_settings = params["local_costmap"]["local_costmap"]["ros__parameters"]
+    assert global_settings["static_layer"]["map_topic"] == "/envfuzz/navigation_map"
+    assert global_settings["inflation_layer"]["inflation_radius"] == 0.4
+    assert local_settings["inflation_layer"]["inflation_radius"] == 0.4
+    assert global_settings["robot_radius"] == 0.22
+    assert metadata["navigation"]["width"] * metadata["navigation"]["height"] == metadata["cell_count"]
+    assert metadata["padding_value"] == -1
+    assert metadata["padding_cell_count"] > 0
+    raw_map = json.loads((output / "slam-map.json").read_text(encoding="utf-8"))
+    assert (raw_map["width"], raw_map["height"]) == (
+        metadata["source"]["width"], metadata["source"]["height"],
+    )

@@ -5,7 +5,10 @@ from xml.etree import ElementTree as ET
 import pytest
 from pydantic import ValidationError
 
-from envfuzz.scenario import Pose, Scenario, ScenarioObject, Size, compile_sdf, validate_scenario
+from envfuzz.scenario import (
+    Pose, Scenario, ScenarioObject, Size, compile_sdf, validate_generated_scenario,
+    validate_scenario,
+)
 
 
 def test_hash_and_compilation_are_stable():
@@ -94,4 +97,40 @@ def test_rotated_box_crossing_a_wall_is_rejected():
 def test_missing_shape_dimensions_are_rejected(shape, field):
     with pytest.raises(ValidationError, match=f"{field} is required"):
         ScenarioObject(id="obstacle", shape=shape, pose=Pose(x=3, y=3))
+
+
+def test_generated_preflight_identifies_goal_blocker_with_effective_clearance():
+    scenario = Scenario(
+        start=Pose(x=-2.0, y=0.0), goals=[Pose(x=2.0, y=0.0)],
+        objects=[ScenarioObject(
+            id="crate", shape="box", pose=Pose(x=2.55, y=0.0),
+            size=Size(x=0.4, y=0.4, z=0.6),
+        )],
+    )
+
+    assert validate_generated_scenario(scenario) == [
+        "goal 1: within 0.40 m clearance of crate",
+    ]
+
+
+def test_generated_preflight_identifies_wall_clearance():
+    scenario = Scenario(start=Pose(x=4.7, y=0.0))
+
+    assert validate_generated_scenario(scenario) == [
+        "start: within 0.40 m clearance of east wall",
+    ]
+
+
+def test_generated_preflight_opt_out_keeps_authored_adversarial_route():
+    scenario = Scenario(
+        world={"min_x": -3.0, "max_x": 3.0, "min_y": -0.6, "max_y": 0.6},
+        start=Pose(x=-2.0, y=0.0), goals=[Pose(x=2.0, y=0.0)],
+        objects=[ScenarioObject(
+            id="partition", shape="box", pose=Pose(x=0.0, y=0.0),
+            size=Size(x=0.2, y=1.1, z=2.0),
+        )],
+        challenge={"allow_unreachable": True, "require_reachable": True},
+    )
+
+    assert validate_generated_scenario(scenario) == []
 

@@ -44,6 +44,15 @@
   calibration or `--smoke` to exercise candidate generation without Gazebo.
 - `envfuzz doctor` prints runtime information.
 
+Fuzzer and campaign-generated scenarios are screened before simulation for a
+collision-free route with 0.40 m effective clearance for the robot and its
+ordered goals. Fuzzer rejections are appended to
+`OUTPUT.rejections.jsonl` with the candidate hash and a stable waypoint/reason
+diagnostic. An intentionally adversarial authored fuzz base may set
+`challenge.allow_unreachable: true`; candidates retain that choice and record
+`challenge.reachability_filter_bypassed: true`. Physical scenario validation
+still applies.
+
 Live runs and replays require a new output directory. A non-successful mission
 returns exit code 2. The result distinguishes navigation failure and
 simulation-time timeout from launch failures and wall-clock watchdogs.

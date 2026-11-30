@@ -16,8 +16,10 @@ localization. The Docker image runs headlessly on CPU.
    the same scenario hash and world file.
 3. **Drive the robot.** Gazebo simulates the robot and its LiDAR. Nav2 sends
    it toward each goal while EnvFuzz records the Gazebo ground-truth position
-   and the SLAM estimate. The mission limit uses simulated time. A separate
-   wall-clock watchdog catches startup hangs and stalled runs.
+   and the SLAM estimate. The default mission limit is 120 seconds of simulation
+   time; an independent wall-clock watchdog catches startup hangs. New default
+   runs use 0.40 m local and global costmap inflation, keeping the 0.22 m robot
+   footprint unchanged.
 4. **Save and inspect the result.** Each episode gets a folder with the scenario,
    configuration, outcome, logs, and telemetry. Generate a top-down trajectory
    plot or rerun the mission from that folder.
@@ -59,8 +61,10 @@ arguments after `envfuzz:jazzy` with one of these commands.
 | `campaign examples/campaign.yaml --output runs/pilot` | Runs uniform and stratified sampling across the configured layout families. Saves the plan, run bundles, and `results.csv`. Repeat the command to resume. |
 
 A scored run uses a baseline for the same room bounds, start, goals, restricted
-zones, and Nav2 settings. EnvFuzz checks for stalls during unfinished missions,
-sustained position error above the calibrated threshold, and robot footprint
+zones, and Nav2 settings. EnvFuzz stops an unfinished mission after less than
+5 cm of ground-truth displacement over 10 simulation seconds and records a
+stuck event. Scoring also checks for sustained position error above the
+calibrated threshold and robot footprint
 entry into a restricted zone. The result records the detected events and uses
 the highest tier's points as the score. A score of zero means none of the
 configured detectors fired. Check the mission status to see whether the robot
@@ -80,6 +84,7 @@ and goal distance.
 | `metrics.json` | Goals reached, path length, and position RMSE from time-matched poses. |
 | `telemetry.jsonl` | Timestamped Gazebo ground truth and available SLAM estimates in world coordinates. |
 | `scenario.json`, `world.sdf`, `nav2.yaml` | The exact inputs for replay and debugging. |
+| `navigation-map.json`, `slam-map.json` | Resolved padded navigation-map extent and the raw SLAM occupancy grid. |
 | `timings.json`, `versions.json`, `logs.txt` | Simulation and wall-clock timing, runtime versions, and diagnostic logs. |
 
 Start with `result.json`. A mission timeout is a navigation outcome. A launch

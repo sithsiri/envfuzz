@@ -114,6 +114,49 @@ def unreachable_waypoint(scenario: Scenario, resolution: float = 0.2, radius: fl
     return None
 
 
+def generated_reachability_violations(
+    scenario: Scenario, resolution: float = 0.05, clearance: float = 0.40,
+) -> list[str]:
+    """Explain which generated mission waypoint lacks clearance or a route."""
+    grid = reference_grid(scenario, resolution, lidar_height=None, radius=clearance)
+    poses = [scenario.start, *scenario.goals]
+    labels = ["start", *(f"goal {index}" for index in range(1, len(scenario.goals) + 1))]
+    waypoints = [grid.cell(pose.x, pose.y) for pose in poses]
+
+    for index, (label, pose, cell) in enumerate(zip(labels, poses, waypoints)):
+        blockers: list[str] = []
+        world = scenario.world
+        wall_distances = {
+            "west wall": pose.x - world["min_x"],
+            "east wall": world["max_x"] - pose.x,
+            "south wall": pose.y - world["min_y"],
+            "north wall": world["max_y"] - pose.y,
+        }
+        nearest_wall, wall_distance = min(wall_distances.items(), key=lambda item: item[1])
+        if wall_distance < clearance:
+            blockers.append(nearest_wall)
+        blockers.extend(
+            obj.id for obj in scenario.objects
+            if distance_to_obstacle(pose.x, pose.y, obj) < clearance
+        )
+        blockers.extend(
+            f"floor drop {drop_index}"
+            for drop_index, drop in enumerate(scenario.floor_drops or (), 1)
+            if drop.distance(pose.x, pose.y) < clearance
+        )
+        if blockers:
+            joined = ", ".join(blockers)
+            return [f"{label}: within {clearance:.2f} m clearance of {joined}"]
+        if grid.at(*cell) != 0:
+            return [f"{label}: blocked by the {clearance:.2f} m reference-grid clearance"]
+        if index and not _reachable(grid, waypoints[index - 1], cell):
+            return [
+                f"{label}: no collision-free route from {labels[index - 1]} "
+                f"at {clearance:.2f} m clearance"
+            ]
+    return []
+
+
 def _reachable(grid: Grid, start: tuple[int, int], goal: tuple[int, int]) -> bool:
     distances = {start: 0}
     pending = [(0, 0, start)]

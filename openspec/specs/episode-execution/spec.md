@@ -7,11 +7,23 @@ Defines the lifecycle and durable outputs for running one validated scenario as 
 ## Requirements
 
 ### Requirement: An episode SHALL have bounded and explicit termination
-The runner SHALL terminate on mission completion, simulation-time timeout, or a configurable wall-clock watchdog, and SHALL document distinct exit statuses for robot outcomes and infrastructure failures.
+The runner SHALL terminate on mission completion, a default 120-second simulation-time mission limit, a configurable stuck condition, or a configurable wall-clock watchdog, and SHALL document distinct exit statuses for robot outcomes and infrastructure failures.
 
 #### Scenario: Mission completion
 - **WHEN** the robot reaches the configured goal
 - **THEN** the runner SHALL stop the episode and record successful mission completion
+
+#### Scenario: Default simulation-time timeout
+- **WHEN** a new mission is run without an explicit timeout override and remains incomplete for 120 simulation seconds
+- **THEN** the runner SHALL terminate it as a behavior timeout
+
+#### Scenario: Explicit timeout override
+- **WHEN** a mission has an explicit simulation-time timeout
+- **THEN** the runner SHALL use that configured value instead of the 120-second default
+
+#### Scenario: Sustained stuck behavior
+- **WHEN** the mission is incomplete and ground-truth displacement remains below 0.05 m over a rolling 10-second simulation-time window
+- **THEN** the runner SHALL stop the episode as `mission_failed` and record the stuck event, interval, and measured displacement
 
 #### Scenario: Watchdog timeout
 - **WHEN** the wall-clock watchdog expires before normal termination
@@ -36,7 +48,12 @@ The runner SHALL write the input scenario, compiled world, structured result, ru
 - **THEN** the result SHALL classify the failure separately from a robot behavior outcome and preserve available diagnostics
 
 ### Requirement: Navigation goals are checked against the active map before dispatch
-The episode runner SHALL verify that each requested goal lies within the current navigation map bounds before sending it to the navigation stack. An out-of-bounds goal SHALL not be dispatched or silently moved to a different coordinate.
+The episode runner SHALL ensure the active navigation map covers the scenario's transformed world bounds, including a configured navigation margin, before dispatching goals. It SHALL preserve unknown space outside SLAM observations and SHALL verify each requested goal against the current map bounds. An out-of-bounds goal SHALL not be dispatched or silently moved to a different coordinate.
+
+#### Scenario: Map covers scenario bounds
+- **WHEN** an episode begins with declared scenario world bounds
+- **THEN** the navigation map extent covers those bounds in the map frame plus the configured margin, with edges aligned to map resolution
+- **AND** cells outside SLAM observations remain unknown
 
 #### Scenario: Goal lies inside the active map
 - **WHEN** the current navigation map and goal transform are available and the requested goal is inside the map bounds
@@ -56,3 +73,7 @@ The episode runner SHALL verify that each requested goal lies within the current
 - **WHEN** the runner cannot obtain usable map bounds or transform the goal into the map frame before the existing navigation startup deadline
 - **THEN** it does not dispatch the goal
 - **AND** the result records which prerequisite was unavailable
+
+#### Scenario: Scenario-sized map exceeds resource limit
+- **WHEN** the resolved map extent at its configured resolution exceeds the maximum cell count
+- **THEN** no navigation goal is dispatched and the result records a stable map-size failure with the requested dimensions and cell count

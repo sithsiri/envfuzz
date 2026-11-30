@@ -1,6 +1,7 @@
 import json
 
 from envfuzz.oracle import pose_error_events, restricted_events, score_events, stuck_events
+from envfuzz.oracle_config import OracleConfig
 from envfuzz.results import EpisodeResult, PoseSample
 from envfuzz.scenario import Scenario, Zone
 from envfuzz.scoring import apply_baseline, baseline_from_trials
@@ -8,6 +9,13 @@ from envfuzz.scoring import apply_baseline, baseline_from_trials
 
 def samples(points):
     return [PoseSample(sim_time=t, x=x, y=y) for t, x, y in points]
+
+
+def test_default_stuck_detector_thresholds():
+    config = OracleConfig()
+
+    assert config.stuck_displacement_m == 0.05
+    assert config.stuck_window_s == 10.0
 
 
 def test_stuck_and_pose_error_and_zone_events():

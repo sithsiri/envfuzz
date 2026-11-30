@@ -8,7 +8,7 @@ import random
 from typing import Literal
 
 from .maps import unreachable_waypoint
-from .scenario import Pose, Scenario, ScenarioObject, Size, validate_scenario
+from .scenario import Pose, Scenario, ScenarioObject, Size, validate_generated_scenario, validate_scenario
 
 Layout = Literal["apartment", "corridor", "open_room"]
 Sampling = Literal["uniform", "stratified", "coverage"]
@@ -17,7 +17,7 @@ LAYOUT_DEPTHS = {"apartment": (5.5, 6.5, 7.5), "corridor": (2.5, 3.0, 3.5),
 STRATA = tuple(product(range(3), repeat=3))
 
 
-def route_exists(scenario: Scenario, resolution: float = 0.2, radius: float = 0.22) -> bool:
+def route_exists(scenario: Scenario, resolution: float = 0.05, radius: float = 0.40) -> bool:
     return unreachable_waypoint(scenario, resolution, radius) is None
 
 
@@ -36,14 +36,23 @@ def sample_scenarios(layout: Layout, method: Sampling, seed: int, count: int) ->
             width, density, distance = min(candidates, key=counts.__getitem__)
         else:
             width, density, distance = rng.choice(STRATA)
+        last_rejection = "candidate geometry was invalid"
         for _ in range(50):
             scenario = _draw_scenario(layout, seed, rng, width, density, distance)
-            if scenario is not None and route_exists(scenario):
+            if scenario is None:
+                last_rejection = "could not place valid clutter"
+                continue
+            violations = validate_generated_scenario(scenario)
+            if not violations:
                 scenarios.append(scenario)
                 counts[width, density, distance] += 1
                 break
+            last_rejection = "; ".join(violations)
         else:
-            raise ValueError(f"Could not sample a reachable {layout} scenario in {(width, density, distance)}")
+            raise ValueError(
+                f"Could not sample a reachable {layout} scenario in {(width, density, distance)}; "
+                f"last rejection: {last_rejection}"
+            )
     return scenarios
 
 

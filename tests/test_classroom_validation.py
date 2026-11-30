@@ -9,7 +9,7 @@ from types import SimpleNamespace
 
 import pytest
 
-from envfuzz.classroom import check_submission, evaluate_submission, write_scoreboard
+from envfuzz.classroom import Challenge, check_submission, evaluate_submission, write_scoreboard
 from envfuzz.scenario import Scenario, Zone, save_scenario
 
 ZONE = Zone(id="kitchen", polygon=[(-3.0, 1.0), (-1.0, 1.0), (-1.0, 3.0), (-3.0, 3.0)])
@@ -108,6 +108,16 @@ def test_profile_must_match_declared_robot_and_backend(tmp_path):
     # Act / Assert
     with pytest.raises(ValueError, match="does not match its simulation profile"):
         check_submission(manifest, submission)
+
+
+def test_classroom_mission_defaults_match_campaign_timeouts():
+    challenge = Challenge(
+        id="lab", difficulty="introductory", scenario=Path("scenario.yaml"),
+        baseline=Path("baseline.json"),
+    )
+
+    assert challenge.timeout == 120
+    assert challenge.watchdog == 300
 
 
 @pytest.mark.parametrize("name, body, message", [

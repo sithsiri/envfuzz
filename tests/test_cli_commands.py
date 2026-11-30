@@ -270,6 +270,20 @@ def test_simulated_run_prints_score_when_baseline_was_applied(tmp_path, monkeypa
     assert calls == [(output, 15.0, 45.0, (None, None, None, None, False, False, None))]
 
 
+def test_simulated_run_defaults_to_120_second_mission_timeout(tmp_path, monkeypatch):
+    calls = []
+
+    def fake_gazebo(scenario, output, timeout, watchdog, *files):
+        calls.append((timeout, watchdog))
+        return EpisodeResult(status="completed", classification="behavior")
+
+    monkeypatch.setattr(cli, "run_gazebo", fake_gazebo)
+    result = _invoke("run", SCENARIO, "--output", tmp_path / "episode")
+
+    assert result.exit_code == 0
+    assert calls == [(120.0, 300.0)]
+
+
 def test_failed_run_prints_reason_and_exits_nonzero(tmp_path, monkeypatch):
     monkeypatch.setattr(cli, "run_gazebo", lambda *args: EpisodeResult(
         status="mission_failed", classification="behavior", reason="goal 1 unreachable",
@@ -316,6 +330,7 @@ def _gazebo_bundle(root: Path) -> Path:
     (root / "run.json").write_text(json.dumps({"timeout": 12.0, "watchdog": 34.0}), encoding="utf-8")
     for name in ("oracle.yaml", "profile.yaml"):
         (root / name).write_text("{}\n", encoding="utf-8")
+    (root / "nav2.yaml").write_text("legacy_inflation_radius: 0.75\n", encoding="utf-8")
     return root
 
 
@@ -334,7 +349,9 @@ def test_replay_reuses_stored_settings_from_the_bundle(tmp_path, monkeypatch):
 
     assert result.exit_code == 0
     assert calls == [(output, 12.0, 34.0,
-                      (None, None, bundle / "oracle.yaml", bundle / "profile.yaml", False, False, None))]
+                      (bundle / "nav2.yaml", None, bundle / "oracle.yaml", bundle / "profile.yaml",
+                       False, False, None))]
+    assert "legacy_inflation_radius: 0.75" in (bundle / "nav2.yaml").read_text()
 
 
 def test_replay_profile_option_overrides_stored_profile(tmp_path, monkeypatch):

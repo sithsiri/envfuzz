@@ -12,6 +12,7 @@ from types import ModuleType, SimpleNamespace
 from typing import ClassVar
 
 import pytest
+import yaml
 
 import envfuzz
 
@@ -20,6 +21,7 @@ SPIN_STEP_S = 0.1
 ACTIVE_STATE_ID = 3
 SUCCEEDED_STATUS = 4
 ABORTED_STATUS = 6
+TEST_WORLD = {"min_x": -5.0, "max_x": 5.0, "min_y": -5.0, "max_y": 5.0}
 
 
 class FakeTime:
@@ -132,7 +134,9 @@ class FakeNode:
         self.node_name = name
         self.parameter_overrides = parameter_overrides
         self.subscriptions = {}
+        self.subscription_qos = {}
         self.publishers = {}
+        self.publisher_qos = {}
         self.clients = {}
         self.clock = FakeClock()
         self.destroyed = False
@@ -144,10 +148,12 @@ class FakeNode:
 
     def create_subscription(self, message_type, topic, callback, qos):
         self.subscriptions[topic] = callback
+        self.subscription_qos[topic] = qos
 
     def create_publisher(self, message_type, topic, depth):
         publisher = FakePublisher()
         self.publishers[topic] = publisher
+        self.publisher_qos[topic] = depth
         return publisher
 
     def get_clock(self) -> FakeClock:
@@ -558,6 +564,79 @@ def test_save_map_skips_grids_over_the_cell_cap(make_mission, ros, tmp_path):
     assert not (tmp_path / "map-alignment.json").exists()
 
 
+def test_navigation_map_adapter_embeds_source_updates_and_records_geometry(make_mission, ros, tmp_path):
+    world = {"min_x": -1.0, "max_x": 1.0, "min_y": -1.0, "max_y": 1.0}
+    node = make_mission(
+        pad_navigation_map=True, scenario_world=world, map_margin_m=0.0, map_max_cells=100,
+    )
+    node.map_anchor = ros.module.PoseSample(sim_time=0.0, x=0.0, y=0.0, yaw=0.0)
+    node.map_transform_anchor = (0.0, 0.0, 0.0)
+    first = _occupancy([100, 0, -1, 50], width=2, height=2)
+
+    node.record_map(first)
+
+    expanded = node.latest_map
+    assert expanded is not first
+    assert node.latest_slam_map is first
+    assert (expanded.info.width, expanded.info.height) == (6, 4)
+    assert expanded.data == [
+        -1, -1, -1, -1, -1, -1,
+        -1, -1, -1, -1, -1, -1,
+        -1, -1, -1, -1, 100, 0,
+        -1, -1, -1, -1, -1, 50,
+    ]
+    publisher = node.publishers["/envfuzz/navigation_map"]
+    assert publisher.messages == [expanded]
+    assert node.publisher_qos["/envfuzz/navigation_map"] == (1, "transient_local")
+    assert node.subscription_qos["/map"] == (1, "transient_local")
+    metadata = json.loads((tmp_path / "navigation-map.json").read_text())
+    assert metadata["source"]["width"] == 2
+    assert metadata["navigation"]["width"] == expanded.info.width
+    assert metadata["cell_count"] == expanded.info.width * expanded.info.height
+    assert metadata["padding_cell_count"] == metadata["cell_count"] - first.info.width * first.info.height
+    assert metadata["padding_value"] == -1
+    node.map_origin = (0.0, 0.0, 0.0)
+    node.world_origin = node.map_anchor
+    node.save_map()
+    saved_raw = json.loads((tmp_path / "slam-map.json").read_text())
+    assert (saved_raw["width"], saved_raw["height"]) == (first.info.width, first.info.height)
+    assert saved_raw["data"] == [100, 0, -1, 100]
+
+    update = _occupancy([0, 100, 50, -1], width=2, height=2)
+    update.info.origin.position.x = -2.0
+    node.record_map(update)
+    assert node.latest_slam_map is update
+    assert node.latest_map.info.width == 6
+    assert all(value in node.latest_map.data for value in (0, 50, 100))
+    assert len(publisher.messages) == 2
+
+
+def test_navigation_map_adapter_reports_over_budget_extent(make_mission, ros, tmp_path):
+    node = make_mission(
+        pad_navigation_map=True, scenario_world=TEST_WORLD, map_margin_m=0.0, map_max_cells=10,
+    )
+    node.map_anchor = ros.module.PoseSample(sim_time=0.0, x=0.0, y=0.0, yaw=0.0)
+    node.map_transform_anchor = (0.0, 0.0, 0.0)
+
+    node.record_map(_occupancy([0], width=1, height=1))
+
+    assert node.map_size_error is not None
+    assert "limit is 10" in node.map_size_error
+    assert node.latest_map is None
+    assert not (tmp_path / "navigation-map.json").exists()
+
+
+def test_amcl_localization_map_keeps_its_original_grid(make_mission):
+    node = make_mission(map_localization=True, scenario_world=TEST_WORLD)
+    source = _occupancy([0, 100], width=2, height=1)
+
+    node.record_map(source)
+
+    assert node.latest_map is source
+    assert node.latest_slam_map is source
+    assert "/envfuzz/navigation_map" not in node.publishers
+
+
 class FakeLaunch:
     def __init__(self, exit_after_polls: int | None = None, returncode: int = 0) -> None:
         self.polls = 0
@@ -597,6 +676,10 @@ def _ready_for_run(node, ros, *, lifecycle_states=(ACTIVE_STATE_ID,), transform_
     ros.spin_hooks.append(deliver_origin)
 
 
+def _run(node, goals, launch, timeout):
+    return node.run(goals, launch, timeout, TEST_WORLD)
+
+
 def _goal(status: int = SUCCEEDED_STATUS, accepted: bool = True, result_done: bool = True):
     handle = FakeGoalHandle(accepted, FakeFuture(SimpleNamespace(status=status), done=result_done))
     return FakeFuture(handle), handle
@@ -612,7 +695,7 @@ def test_run_completes_goals_with_map_frame_requests_and_metrics(make_mission, r
     goals = [{"x": 2.0, "y": 2.0, "yaw": 0.0}, {"x": 1.0, "y": 3.0, "yaw": math.pi / 2}]
 
     # Act
-    result = node.run(goals, FakeLaunch(), timeout=30)
+    result = _run(node, goals, FakeLaunch(), timeout=30)
 
     # Assert
     assert result["status"] == "completed"
@@ -651,11 +734,32 @@ def test_run_waits_for_action_server_before_starting(make_mission, ros):
     ros.spin_hooks.append(server_comes_up)
 
     # Act
-    result = node.run([{"x": 1.0, "y": 2.0, "yaw": 0.0}], FakeLaunch(), timeout=30)
+    result = _run(node, [{"x": 1.0, "y": 2.0, "yaw": 0.0}], FakeLaunch(), timeout=30)
 
     # Assert
     assert result["status"] == "completed"
     assert node.started >= 0.5
+
+
+def test_run_waits_for_slam_map_before_lifecycle_ready_can_start_navigation(make_mission, ros):
+    node = make_mission(pad_navigation_map=True, scenario_world=TEST_WORLD, map_max_cells=1000)
+    node.lifecycle.states = [ACTIVE_STATE_ID]
+    node.transforms.transform = _transform(0.0, 0.0, 0.0)
+    future, _ = _goal()
+    node.client.script = [future]
+
+    def deliver_origin_and_late_map(spun):
+        if spun.origin is None:
+            spun.record(_odometry(spun.clock.seconds, 1.0, 2.0))
+        if spun.clock.seconds >= 0.5 and spun.latest_slam_map is None:
+            spun.record_map(_occupancy([0], width=1, height=1))
+
+    ros.spin_hooks.append(deliver_origin_and_late_map)
+    result = _run(node, [{"x": 1.0, "y": 2.0, "yaw": 0.0}], FakeLaunch(), timeout=30)
+
+    assert result["status"] == "completed"
+    assert node.map_anchor is not None
+    assert len(node.publishers["/envfuzz/navigation_map"].messages) == 1
 
 
 def test_run_reports_failed_navigation_status(make_mission, ros, tmp_path):
@@ -666,7 +770,7 @@ def test_run_reports_failed_navigation_status(make_mission, ros, tmp_path):
     node.client.script = [future]
 
     # Act
-    result = node.run([{"x": 1.0, "y": 2.0, "yaw": 0.0}], FakeLaunch(), timeout=30)
+    result = _run(node, [{"x": 1.0, "y": 2.0, "yaw": 0.0}], FakeLaunch(), timeout=30)
 
     # Assert
     assert result["status"] == "mission_failed"
@@ -680,7 +784,7 @@ def test_run_never_dispatches_goal_outside_map_and_records_diagnostics(make_miss
     node.latest_map.info.width = 2
     node.latest_map.info.height = 2
 
-    result = node.run([{"x": 20.0, "y": 20.0, "yaw": 0.0}], FakeLaunch(), timeout=30)
+    result = _run(node, [{"x": 20.0, "y": 20.0, "yaw": 0.0}], FakeLaunch(), timeout=30)
 
     assert result["status"] == "mission_failed"
     assert result["reason"].startswith("navigation_goal_outside_map:")
@@ -691,12 +795,38 @@ def test_run_never_dispatches_goal_outside_map_and_records_diagnostics(make_miss
     assert details["observed_bounds"]["width"] == 2
 
 
+def test_run_rejects_goal_outside_configured_scenario_bounds_with_padded_map(make_mission, ros, tmp_path):
+    node = make_mission(
+        pad_navigation_map=True, scenario_world=TEST_WORLD, map_margin_m=0.0, map_max_cells=500,
+    )
+    node.lifecycle.states = [ACTIVE_STATE_ID]
+    node.transforms.transform = _transform(0.0, 0.0, 0.0)
+    node.record_map(_occupancy([0], width=1, height=1))
+
+    def deliver_origin(spun):
+        if spun.origin is None:
+            spun.record(_odometry(spun.clock.seconds, 0.0, 0.0))
+
+    ros.spin_hooks.append(deliver_origin)
+    result = node.run(
+        [{"x": 20.0, "y": 0.0, "yaw": 0.0}], FakeLaunch(), timeout=30, scenario_world=TEST_WORLD,
+    )
+
+    assert result["status"] == "mission_failed"
+    assert result["reason"].startswith("navigation_goal_outside_map:")
+    assert node.client.requests == []
+    details = json.loads((tmp_path / "map-bounds-failure.json").read_text())
+    assert details["reason_code"] == "navigation_goal_outside_map"
+    assert details["requested_goal"]["x"] == 20.0
+    assert details["observed_bounds"]["width"] >= 20
+
+
 def test_run_reports_unavailable_map_at_simulation_deadline(make_mission, ros, tmp_path):
     node = make_mission()
     _ready_for_run(node, ros)
     node.latest_map = None
 
-    result = node.run([{"x": 1.0, "y": 2.0, "yaw": 0.0}], FakeLaunch(), timeout=0.5)
+    result = _run(node, [{"x": 1.0, "y": 2.0, "yaw": 0.0}], FakeLaunch(), timeout=0.5)
 
     assert result["status"] == "mission_failed"
     assert result["reason"].startswith("map_bounds_unavailable:")
@@ -706,12 +836,38 @@ def test_run_reports_unavailable_map_at_simulation_deadline(make_mission, ros, t
     assert details["observed_bounds"] is None
 
 
+def test_run_fails_over_budget_before_dispatching_any_goal(make_mission, ros, tmp_path):
+    node = make_mission(
+        pad_navigation_map=True, scenario_world=TEST_WORLD, map_margin_m=0.0, map_max_cells=10,
+    )
+    node.lifecycle.states = [ACTIVE_STATE_ID]
+    node.transforms.transform = _transform(0.0, 0.0, 0.0)
+    node.record_map(_occupancy([0], width=1, height=1))
+
+    def deliver_origin(spun):
+        if spun.origin is None:
+            spun.record(_odometry(spun.clock.seconds, 0.0, 0.0))
+
+    ros.spin_hooks.append(deliver_origin)
+    result = node.run(
+        [{"x": 1.0, "y": 2.0, "yaw": 0.0}], FakeLaunch(), timeout=30, scenario_world=TEST_WORLD,
+    )
+
+    assert result["status"] == "simulator_failed"
+    assert result["classification"] == "infrastructure"
+    assert result["reason"].startswith("navigation_map_size_limit_exceeded:")
+    assert node.client.requests == []
+    failure = json.loads((tmp_path / "map-size-failure.json").read_text())
+    assert failure["reason_code"] == "navigation_map_size_limit_exceeded"
+    assert "cells; limit is 10" in failure["detail"]
+
+
 def test_run_reports_unavailable_goal_transform_at_startup_deadline(make_mission, ros, tmp_path):
     node = make_mission()
     _ready_for_run(node, ros)
     node.transforms.transform = None
 
-    result = node.run([{"x": 1.0, "y": 2.0, "yaw": 0.0}], FakeLaunch(), timeout=0.5)
+    result = _run(node, [{"x": 1.0, "y": 2.0, "yaw": 0.0}], FakeLaunch(), timeout=0.5)
 
     assert result["status"] == "mission_failed"
     assert result["reason"].startswith("goal_transform_unavailable:")
@@ -727,7 +883,7 @@ def test_run_times_out_when_goal_is_never_accepted(make_mission, ros, tmp_path):
     node.client.script = [FakeFuture(done=False)]
 
     # Act
-    result = node.run([{"x": 1.0, "y": 2.0, "yaw": 0.0}], FakeLaunch(), timeout=0.5)
+    result = _run(node, [{"x": 1.0, "y": 2.0, "yaw": 0.0}], FakeLaunch(), timeout=0.5)
 
     # Assert
     assert result["status"] == "timeout"
@@ -743,7 +899,7 @@ def test_run_cancels_goal_when_result_times_out(make_mission, ros):
     node.client.script = [future]
 
     # Act
-    result = node.run([{"x": 1.0, "y": 2.0, "yaw": 0.0}], FakeLaunch(), timeout=0.3)
+    result = _run(node, [{"x": 1.0, "y": 2.0, "yaw": 0.0}], FakeLaunch(), timeout=0.3)
 
     # Assert
     assert result["status"] == "timeout"
@@ -759,7 +915,47 @@ def test_run_raises_when_nav2_rejects_goal(make_mission, ros):
 
     # Act / Assert
     with pytest.raises(RuntimeError, match="rejected"):
-        node.run([{"x": 1.0, "y": 2.0, "yaw": 0.0}], FakeLaunch(), timeout=30)
+        _run(node, [{"x": 1.0, "y": 2.0, "yaw": 0.0}], FakeLaunch(), timeout=30)
+
+
+def test_run_stops_and_records_sustained_stuck_event(make_mission, ros, tmp_path):
+    node = make_mission(stuck_displacement_m=0.05, stuck_window_s=10.0)
+    _ready_for_run(node, ros)
+    future, handle = _goal(result_done=False)
+    node.client.script = [future]
+
+    def hold_position(spun):
+        spun.record(_odometry(spun.clock.seconds, 1.0, 2.0))
+
+    ros.spin_hooks.append(hold_position)
+    result = _run(node, [{"x": 1.0, "y": 2.0, "yaw": 0.0}], FakeLaunch(), timeout=30)
+
+    assert result["status"] == "mission_failed"
+    assert "less than 0.05 m" in result["reason"]
+    assert handle.cancelled
+    assert len(result["events"]) == 1
+    assert result["events"][0]["kind"] == "stuck"
+    assert result["events"][0]["details"]["window_s"] == 10.0
+    assert result["events"][0]["measured_value"] < 0.05
+
+
+def test_run_stuck_window_uses_recent_movement_as_rolling_origin(make_mission, ros):
+    node = make_mission(stuck_displacement_m=0.05, stuck_window_s=10.0)
+    _ready_for_run(node, ros)
+    future, _ = _goal(result_done=False)
+    node.client.script = [future]
+
+    def move_then_hold(spun):
+        x = 1.2 if spun.clock.seconds >= 8.0 else 1.0
+        spun.record(_odometry(spun.clock.seconds, x, 2.0))
+
+    ros.spin_hooks.append(move_then_hold)
+    result = _run(node, [{"x": 1.0, "y": 2.0, "yaw": 0.0}], FakeLaunch(), timeout=30)
+
+    assert result["status"] == "mission_failed"
+    assert result["events"][0]["sim_start"] >= 8.0
+    assert result["events"][0]["sim_end"] - result["events"][0]["sim_start"] >= 10.0
+    assert result["events"][0]["measured_value"] < 0.05
 
 
 def test_spin_raises_when_launch_process_exits(make_mission):
@@ -788,12 +984,19 @@ class FakePopen:
 
 
 def _main_setup(ros, monkeypatch, tmp_path, scenario: dict, *, outcome=None, env=None):
+    scenario.setdefault("world", TEST_WORLD)
     (tmp_path / "scenario.json").write_text(json.dumps(scenario), encoding="utf-8")
+    (tmp_path / "run.json").write_text("{}\n", encoding="utf-8")
     FakePopen.instances = []
     monkeypatch.setattr(ros.module, "subprocess", SimpleNamespace(Popen=FakePopen))
     copies = []
+
+    def copy_default_params(src, dst):
+        copies.append((src, dst))
+        Path(dst).write_text(_DEFAULT_NAV2_PARAMS, encoding="utf-8")
+
     monkeypatch.setattr(ros.module, "shutil", SimpleNamespace(
-        copyfile=lambda src, dst: copies.append((src, dst))))
+        copyfile=copy_default_params))
     for name in ("ENVFUZZ_LOCALIZATION_MAP", "ENVFUZZ_RECORD_CONTACTS", "ENVFUZZ_RECORD_CLIFF",
                  "ENVFUZZ_RECORD_MOTION", "ENVFUZZ_NAVIGATION_BACKEND"):
         monkeypatch.delenv(name, raising=False)
@@ -807,7 +1010,8 @@ def _main_setup(ros, monkeypatch, tmp_path, scenario: dict, *, outcome=None, env
         real_init(self, *args, **kwargs)
         created.append((self, kwargs))
 
-    def scripted_run(self, goals, launch, timeout):
+    def scripted_run(self, goals, launch, timeout, scenario_world):
+        assert scenario_world == TEST_WORLD
         if isinstance(outcome, Exception):
             raise outcome
         return {"status": "completed", "goals": goals, "timeout": timeout}
@@ -815,6 +1019,22 @@ def _main_setup(ros, monkeypatch, tmp_path, scenario: dict, *, outcome=None, env
     monkeypatch.setattr(ros.module.Mission, "__init__", tracking_init)
     monkeypatch.setattr(ros.module.Mission, "run", scripted_run)
     return copies, created
+
+
+_DEFAULT_NAV2_PARAMS = """global_costmap:
+  global_costmap:
+    ros__parameters:
+      resolution: 0.05
+      robot_radius: 0.22
+      inflation_layer:
+        inflation_radius: 0.7
+      static_layer: {}
+local_costmap:
+  local_costmap:
+    ros__parameters:
+      inflation_layer:
+        inflation_radius: 0.7
+"""
 
 
 def test_main_builds_launch_command_and_writes_mission_result(ros, monkeypatch, tmp_path):
@@ -839,8 +1059,17 @@ def test_main_builds_launch_command_and_writes_mission_result(ros, monkeypatch, 
     assert copies == [(Path("/fake/share/nav2_bringup") / "params" / "nav2_params.yaml",
                        tmp_path / "nav2.yaml")]
     node, flags = created[0]
-    assert flags == {"record_scans": True, "record_contacts": True, "record_cliff": True,
-                     "record_motion": True, "map_localization": True}
+    assert {key: flags[key] for key in (
+        "record_scans", "record_contacts", "record_cliff", "record_motion", "map_localization",
+    )} == {"record_scans": True, "record_contacts": True, "record_cliff": True,
+          "record_motion": True, "map_localization": True}
+    resolved = yaml.safe_load((tmp_path / "nav2.yaml").read_text(encoding="utf-8"))
+    assert resolved["global_costmap"]["global_costmap"]["ros__parameters"]["inflation_layer"]["inflation_radius"] == 0.4
+    assert resolved["local_costmap"]["local_costmap"]["ros__parameters"]["inflation_layer"]["inflation_radius"] == 0.4
+    run = json.loads((tmp_path / "run.json").read_text())
+    assert run["resolved_navigation"]["global_inflation_radius"] == 0.4
+    assert run["resolved_navigation"]["local_inflation_radius"] == 0.4
+    assert run["resolved_navigation"]["robot_radius"] == 0.22
     assert json.loads((tmp_path / "mission.json").read_text()) == {
         "status": "completed", "goals": scenario["goals"], "timeout": 12.5,
     }
@@ -853,7 +1082,7 @@ def test_main_builds_launch_command_and_writes_mission_result(ros, monkeypatch, 
 
 def test_main_keeps_existing_params_and_cleans_up_after_failure(ros, monkeypatch, tmp_path):
     # Arrange
-    (tmp_path / "nav2.yaml").write_text("custom: true\n", encoding="utf-8")
+    (tmp_path / "nav2.yaml").write_text("custom: true\n" + _DEFAULT_NAV2_PARAMS, encoding="utf-8")
     scenario = {"start": {"x": 0, "y": 0, "yaw": 0}, "goals": []}
     copies, created = _main_setup(ros, monkeypatch, tmp_path, scenario,
                                   outcome=RuntimeError("launch died"))
@@ -866,6 +1095,8 @@ def test_main_keeps_existing_params_and_cleans_up_after_failure(ros, monkeypatch
     command = FakePopen.instances[0].command
     assert not any(part.startswith("map:=") for part in command)
     assert copies == []
+    assert yaml.safe_load((tmp_path / "nav2.yaml").read_text())["global_costmap"]["global_costmap"]["ros__parameters"]["inflation_layer"]["inflation_radius"] == 0.7
+    assert json.loads((tmp_path / "run.json").read_text())["resolved_navigation"]["global_inflation_radius"] == 0.7
     node, flags = created[0]
     assert flags["record_scans"] is False
     assert flags["map_localization"] is False

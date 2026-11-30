@@ -34,8 +34,8 @@ class Challenge(BaseModel):
     profile: Path | None = None
     budget: EditBudget = Field(default_factory=EditBudget)
     max_submission_bytes: int = Field(default=32768, ge=100, le=1000000)
-    timeout: float = Field(default=35, gt=0)
-    watchdog: float = Field(default=80, gt=0)
+    timeout: float = Field(default=120, gt=0)
+    watchdog: float = Field(default=300, gt=0)
     repeats: int = Field(default=3, ge=1, le=20)
     cpus: float = Field(default=2.0, ge=0.1)
     memory: str = "1536m"

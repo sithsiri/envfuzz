@@ -22,7 +22,7 @@ from .manual_review import (
     load_manual_reviews,
     upsert_manual_review,
 )
-from .review_plot import render_case_svg
+from .report import trajectory_svg
 from .review_summary import campaign_summary
 
 
@@ -485,10 +485,9 @@ def create_handler(
                     if selected is None or len(pieces) != 6:
                         self._json(400, {"error": "Select a campaign and case"})
                         return
-                    detail = candidate_detail(selected, int(pieces[2]), int(pieces[4]))
-                    events = (detail["result"] or {}).get("events", [])
-                    data = render_case_svg(detail["scenario"], detail["telemetry"], events).encode("utf-8")
-                except (ValueError, KeyError) as error:
+                    candidate = candidate_detail(selected, int(pieces[2]), int(pieces[4]))["candidate"]
+                    data = trajectory_svg((selected / candidate["bundle"]).resolve()).encode("utf-8")
+                except (OSError, ValueError, KeyError) as error:
                     self._json(404, {"error": str(error)})
                     return
                 self.send_response(200)

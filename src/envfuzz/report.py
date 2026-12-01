@@ -12,6 +12,15 @@ from .scenario import load_scenario
 
 
 def render_report(bundle: Path, output: Path) -> None:
+    output.parent.mkdir(parents=True, exist_ok=True)
+    ET.ElementTree(_trajectory(bundle)).write(output, encoding="utf-8", xml_declaration=True)
+
+
+def trajectory_svg(bundle: Path) -> str:
+    return ET.tostring(_trajectory(bundle), encoding="unicode")
+
+
+def _trajectory(bundle: Path) -> ET.Element:
     scenario = load_scenario(bundle / "scenario.json")
     result = EpisodeResult.model_validate_json((bundle / "result.json").read_text(encoding="utf-8"))
     telemetry = bundle / "telemetry.jsonl"
@@ -73,8 +82,10 @@ def render_report(bundle: Path, output: Path) -> None:
     for event in result.events:
         location = min(truth, key=lambda pose: abs(pose.sim_time - event.sim_start))
         x, y = point(location.x, location.y)
-        marker = ET.SubElement(svg, "circle", cx=str(x), cy=str(y), r="4", fill="#b42318")
+        marker = ET.SubElement(svg, "circle", cx=str(x), cy=str(y), r="5", fill="#b42318")
         ET.SubElement(marker, "title").text = event.kind
+        ET.SubElement(svg, "text", x=str(x + 7), y=str(y + 14), fill="#b42318",
+                      attrib={"font-size": "12", "font-family": "sans-serif"}).text = event.tier
     for x, color, label in ((60, "#175cd3", "Gazebo ground truth"), (280, "#b54708", "Aligned SLAM estimate")):
         if x == 280 and not estimate:
             continue
@@ -83,8 +94,7 @@ def render_report(bundle: Path, output: Path) -> None:
         ET.SubElement(svg, "text", x=str(x + 32), y="647", fill="#344054",
                       attrib={"font-size": "15", "font-family": "sans-serif"}).text = label
     ET.indent(svg, space="  ")
-    output.parent.mkdir(parents=True, exist_ok=True)
-    ET.ElementTree(svg).write(output, encoding="utf-8", xml_declaration=True)
+    return svg
 
 
 def render_diagnostics(bundle: Path, output: Path) -> None:

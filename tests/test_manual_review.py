@@ -217,6 +217,34 @@ def test_review_handler_serves_candidate_detail(tmp_path):
     assert detail["result"]["status"] == "timeout"
 
 
+
+def test_review_handler_serves_case_trajectory_svg(tmp_path):
+    root = _campaign(tmp_path)
+    pose = {"sim_time": 1.0, "x": 0.5, "y": 0.5, "yaw": 0.0}
+    (root / "case-000001" / "attempt-000001" / "bundle" / "telemetry.jsonl").write_text(
+        json.dumps({"ground_truth": pose, "estimated": None}) + "\n",
+    )
+    jobs = ReplayJobs(root, "local", "envfuzz:jazzy")
+    server = ThreadingHTTPServer(("127.0.0.1", 0), create_handler(root, jobs))
+    thread = threading.Thread(target=server.serve_forever, daemon=True)
+    thread.start()
+    try:
+        port = server.server_address[1]
+        with urlopen(f"http://127.0.0.1:{port}/api/cases/1/attempts/1/plot.svg") as response:
+            content_type, svg = response.headers["Content-Type"], response.read().decode()
+        (root / "case-000001" / "attempt-000001" / "bundle" / "telemetry.jsonl").unlink()
+        with pytest.raises(HTTPError) as missing:
+            urlopen(f"http://127.0.0.1:{port}/api/cases/1/attempts/1/plot.svg")
+    finally:
+        server.shutdown()
+        server.server_close()
+        thread.join(timeout=5)
+        jobs.executor.shutdown(wait=True)
+
+    assert content_type == "image/svg+xml"
+    assert svg.startswith("<svg") and "<polyline" in svg
+    assert missing.value.code == 404
+
 def test_review_campaign_collection_lists_only_immediate_indexed_campaigns(tmp_path):
     collection = tmp_path / "runs"
     collection.mkdir()

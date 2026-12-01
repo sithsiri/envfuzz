@@ -121,6 +121,9 @@ def export_failure_candidates(root: Path, output_json: Path, output_csv: Path) -
             "metrics": metrics,
             "classification": classification,
             "suspect_reasons": suspect_reasons(result_data, metrics),
+            "score": (result_data or {}).get("score"),
+            "tiers_hit": (result_data or {}).get("tiers_hit") or [],
+            "reason": (result_data or {}).get("reason"),
             "bundle": bundle,
             "width_bin": challenge.get("width_bin"),
             "clutter_count": challenge.get("clutter_count"),
@@ -139,7 +142,8 @@ def export_failure_candidates(root: Path, output_json: Path, output_csv: Path) -
     output_json.write_text(json.dumps(report, indent=2) + "\n", encoding="utf-8")
     fields = list(candidates[0]) if candidates else [
         "campaign", "case", "attempt", "layout", "strategy", "status", "sim_duration", "metrics", "classification",
-        "suspect_reasons", "bundle", "width_bin", "clutter_count", "goal_distance_bin", "review_status",
+        "suspect_reasons", "score", "tiers_hit", "reason", "bundle", "width_bin", "clutter_count",
+        "goal_distance_bin", "review_status",
         "failure_category", "root_cause_category", "confidence", "reproducibility",
         "presentation_candidate", "video",
     ]

@@ -17,8 +17,8 @@ RUN sed -i 's@http://@https://@g' /etc/apt/sources.list.d/ubuntu.sources \
         python3-pip python3-venv python3-colcon-ros python3-setuptools python3-wheel make \
         libegl-mesa0 libgl1-mesa-dri \
         ros-jazzy-gz-sim-vendor=0.0.13-* \
-        ros-jazzy-ros-gz-bridge=1.0.24-* ros-jazzy-ros-gz-sim=1.0.24-* \
-        ros-jazzy-navigation2=1.3.13-* ros-jazzy-nav2-bringup=1.3.13-* \
+        ros-jazzy-ros-gz-bridge=1.0.25-* ros-jazzy-ros-gz-sim=1.0.25-* \
+        ros-jazzy-navigation2=1.3.14-* ros-jazzy-nav2-bringup=1.3.14-* \
         ros-jazzy-slam-toolbox=2.8.5-* ros-jazzy-nav2-minimal-tb3-sim=1.0.1-* \
         ros-jazzy-rtabmap-ros=0.23.13-* \
     && rm -rf /var/lib/apt/lists/*

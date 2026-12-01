@@ -103,7 +103,7 @@ def test_score_campaign_scores_and_resumes_from_existing_twins(tmp_path, monkeyp
         {"case": 2, "status": "completed", "twin_status": "completed",
          "scored": True, "score": 0, "tiers_hit": []},
     ]
-    assert (output / "twins" / "case-000001" / "baseline.json").is_file()
+    assert (output / "twins" / "case-000001" / "attempt-000001" / "baseline.json").is_file()
     rescored = EpisodeResult.model_validate_json((case1_bundle / "result.json").read_text(encoding="utf-8"))
     assert rescored.baseline_sha256 is not None
     assert rescored.score == 5
@@ -140,7 +140,7 @@ def test_score_campaign_skips_scoring_when_twin_fails_or_mismatches(tmp_path, mo
     orig2_bytes = (bundle2 / "result.json").read_bytes()
 
     def fake_worker(scenario, bundle: Path, timeout, watchdog, limits, *, domain_id=None):
-        if bundle.parent.name == "case-000001":
+        if bundle.parent.parent.name == "case-000001":
             result = EpisodeResult(status="timeout", classification="behavior", sim_duration=120.0)
         else:
             result = EpisodeResult(status="completed", classification="behavior", sim_duration=9.0)
@@ -159,7 +159,7 @@ def test_score_campaign_skips_scoring_when_twin_fails_or_mismatches(tmp_path, mo
     assert "do not match" in rows[1]["error"]
     assert (bundle1 / "result.json").read_bytes() == orig1_bytes
     assert (bundle2 / "result.json").read_bytes() == orig2_bytes
-    assert not (output / "twins" / "case-000001" / "baseline.json").exists()
+    assert not (output / "twins" / "case-000001" / "attempt-000001" / "baseline.json").exists()
 
 
 
@@ -167,12 +167,11 @@ def test_score_campaign_reruns_infrastructure_failed_twins(tmp_path, monkeypatch
     output, cases = _tiny_campaign(tmp_path, episodes_per_cell=1)
     _write_bundle(output / "case-000001" / "attempt-000001", cases[0].scenario,
                   EpisodeResult(status="completed", classification="behavior", sim_duration=10.0))
-    stale = output / "twins" / "case-000001" / "bundle"
+    stale = output / "twins" / "case-000001" / "attempt-000001" / "bundle"
     _write_bundle(stale, cases[0].scenario, EpisodeResult(status="watchdog", classification="infrastructure"))
     calls = []
 
     def fake_worker(scenario, bundle: Path, timeout, watchdog, limits, *, domain_id=None):
-        assert not bundle.parent.exists()
         calls.append(bundle)
         result = EpisodeResult(status="completed", classification="behavior", sim_duration=9.0)
         _write_bundle(bundle, scenario, result)
@@ -181,7 +180,8 @@ def test_score_campaign_reruns_infrastructure_failed_twins(tmp_path, monkeypatch
     monkeypatch.setattr(campaign_score, "run_worker", fake_worker)
 
     rows = score_campaign(output, WorkerLimits(), workers=1, oracle_file=None)
-    assert calls == [stale]
+    assert calls == [output / "twins" / "case-000001" / "attempt-000002" / "bundle"]
+    assert (stale / "result.json").is_file()
     assert rows[0]["scored"] is True
 
 def test_score_campaign_rejects_durable_ledger(tmp_path, monkeypatch):
@@ -239,3 +239,23 @@ def test_cli_campaign_score_prints_rows_and_handles_errors(tmp_path, monkeypatch
     bad = CliRunner().invoke(app, ["campaign-score", str(output)])
     assert bad.exit_code == 2
     assert "durable workers" in " ".join(bad.output.split())
+
+
+def test_twin_baseline_widens_single_trial_thresholds_by_oracle_margins(tmp_path):
+    from envfuzz.oracle_config import OracleConfig
+
+    output, cases = _tiny_campaign(tmp_path, episodes_per_cell=1)
+    twin = tmp_path / "twin"
+    _write_bundle(twin, cases[0].scenario, EpisodeResult(status="completed", classification="behavior"),
+                  pose_error=0.3)
+    (twin / "map-metrics.json").write_text(json.dumps({"map_error": 0.6, "coverage": 0.9}), encoding="utf-8")
+
+    default = campaign_score._twin_baseline(cases[0].scenario, twin, 9.0, OracleConfig())
+    tight = campaign_score._twin_baseline(
+        cases[0].scenario, twin, 9.0, OracleConfig(twin_position_margin_m=0, twin_map_error_margin=0),
+    )
+
+    assert default["thresholds"]["position_error_m"] == pytest.approx(0.4)
+    assert default["thresholds"]["map_error"] == pytest.approx(0.7)
+    assert tight["thresholds"]["position_error_m"] == pytest.approx(0.3)
+    assert tight["thresholds"]["map_error"] == pytest.approx(0.6)

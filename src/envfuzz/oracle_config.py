@@ -31,6 +31,9 @@ class OracleConfig(BaseModel):
     min_map_coverage: float = Field(default=0.2, ge=0, le=1)
     recovery_count: int = Field(default=3, ge=1)
     recovery_window_s: float = Field(default=10, gt=0)
+    # A single clean-twin trial has no spread, so twin thresholds add these margins.
+    twin_position_margin_m: float = Field(default=0.1, ge=0)
+    twin_map_error_margin: float = Field(default=0.1, ge=0)
     extensions: list[str] = Field(default_factory=list)
 
 

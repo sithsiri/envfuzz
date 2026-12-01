@@ -6,13 +6,12 @@ from concurrent.futures import ThreadPoolExecutor, as_completed
 from contextlib import closing
 from pathlib import Path
 from queue import SimpleQueue
-import shutil
 import sqlite3
 
 from .campaign import load_plan, reject_durable_ledger
 from .campaign_index import INDEX_TIMEOUT_S, index_error, refresh_index
 from .oracle import save_baseline
-from .oracle_config import load_oracle
+from .oracle_config import OracleConfig, load_oracle
 from .results import EpisodeResult
 from .scenario import Scenario
 from .scoring import apply_baseline, baseline_from_trials
@@ -45,6 +44,19 @@ def _select_behavior_attempts(root: Path) -> dict[int, tuple[str, Path]]:
     return selected
 
 
+def _twin_baseline(scenario: Scenario, bundle: Path, duration: float, oracle: OracleConfig) -> dict:
+    """Calibrate from one clean twin, widening its zero-spread thresholds by the oracle margins."""
+    baseline = baseline_from_trials(scenario, [bundle], [duration])
+    distributions, thresholds = baseline["distributions"], baseline["thresholds"]
+    thresholds["position_error_m"] = max(
+        thresholds["position_error_m"],
+        distributions["position_error_max_m"][0] + oracle.twin_position_margin_m,
+    )
+    if "map_error" in thresholds:
+        thresholds["map_error"] = min(1.0, distributions["map_error"][0] + oracle.twin_map_error_margin)
+    return baseline
+
+
 def score_campaign(root: Path, limits: WorkerLimits, workers: int, oracle_file: Path | None) -> list[dict]:
     """Run missing clean twins and rescore each campaign case against its twin baseline."""
     root = root.resolve()
@@ -54,28 +66,27 @@ def score_campaign(root: Path, limits: WorkerLimits, workers: int, oracle_file: 
     refresh_index(root)
     selected = _select_behavior_attempts(root)
 
-    twins = {
-        case_id: (
-            cases[case_id - 1].scenario.model_copy(update=_TWIN_CLEAR),
-            root / "twins" / f"case-{case_id:06d}" / "bundle",
-        )
-        for case_id in sorted(selected)
-    }
+    twins: dict[int, tuple[Scenario, Path]] = {}
     twin_results: dict[int, EpisodeResult] = {}
     missing: list[tuple[int, Scenario, Path]] = []
-    for case_id, (twin_scenario, twin_bundle) in twins.items():
-        twin_result_path = twin_bundle / "result.json"
-        if twin_result_path.is_file():
-            twin = EpisodeResult.model_validate_json(twin_result_path.read_text(encoding="utf-8"))
+    for case_id in sorted(selected):
+        twin_scenario = cases[case_id - 1].scenario.model_copy(update=_TWIN_CLEAR)
+        attempts = sorted((root / "twins" / f"case-{case_id:06d}").glob("attempt-*"))
+        latest = attempts[-1] / "bundle" if attempts else None
+        if latest is not None and (latest / "result.json").is_file():
+            twin = EpisodeResult.model_validate_json((latest / "result.json").read_text(encoding="utf-8"))
             if twin.classification != "infrastructure":
+                twins[case_id] = (twin_scenario, latest)
                 twin_results[case_id] = twin
                 continue
-        # Interrupted or infrastructure-failed twins are rerun from a clean directory.
-        shutil.rmtree(twin_bundle.parent, ignore_errors=True)
+        # Interrupted or infrastructure-failed twins rerun in a new attempt directory; reusing a
+        # deleted path can leave Docker Desktop with a stale bind mount.
+        number = int(attempts[-1].name.removeprefix("attempt-")) + 1 if attempts else 1
+        twin_bundle = root / "twins" / f"case-{case_id:06d}" / f"attempt-{number:06d}" / "bundle"
+        twins[case_id] = (twin_scenario, twin_bundle)
         missing.append((case_id, twin_scenario, twin_bundle))
 
     if missing:
-        (root / "twins").mkdir(exist_ok=True)
         available: SimpleQueue[int] = SimpleQueue()
         for domain_id in range(10, 10 + workers):
             available.put(domain_id)
@@ -115,7 +126,7 @@ def score_campaign(root: Path, limits: WorkerLimits, workers: int, oracle_file: 
             })
             continue
         try:
-            baseline = baseline_from_trials(twin_scenario, [twin_bundle], [twin.sim_duration])
+            baseline = _twin_baseline(twin_scenario, twin_bundle, twin.sim_duration, oracle)
             save_baseline(baseline, twin_bundle.parent / "baseline.json")
             result_path = case_bundle / "result.json"
             result = EpisodeResult.model_validate_json(result_path.read_text(encoding="utf-8"))

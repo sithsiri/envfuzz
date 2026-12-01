@@ -44,9 +44,12 @@
   scores each case's latest behavior attempt against a per-case obstacle-free
   clean twin (same world, start, goals, and restricted zones, without objects,
   events, actors, floor drops/patches, or surface friction). Twins run under
-  `CAMPAIGN/twins/case-NNNNNN/bundle` (reused if `result.json` already exists),
-  and each completed twin's calibrated `baseline.json` is saved next to it at
-  `CAMPAIGN/twins/case-NNNNNN/baseline.json`. Each case's `result.json` is
+  `CAMPAIGN/twins/case-NNNNNN/attempt-NNNNNN/bundle`; the latest twin is reused
+  unless it failed for infrastructure reasons, which starts a new attempt. Each
+  completed twin's `baseline.json` is saved in its attempt directory. Because a
+  single twin has no spread, its position and map-error thresholds are widened
+  by `twin_position_margin_m` and `twin_map_error_margin` in `oracle.yaml`
+  (default 0.1 each). Each case's `result.json` is
   rescored in place (left untouched if its twin did not complete) and
   `results.sqlite3` is refreshed; durable campaigns (`claims.sqlite3`) are
   refused. Pass `--oracle examples/oracle.yaml` (e.g. with

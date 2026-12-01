@@ -259,3 +259,30 @@ def test_twin_baseline_widens_single_trial_thresholds_by_oracle_margins(tmp_path
     assert default["thresholds"]["map_error"] == pytest.approx(0.7)
     assert tight["thresholds"]["position_error_m"] == pytest.approx(0.3)
     assert tight["thresholds"]["map_error"] == pytest.approx(0.6)
+
+
+@pytest.mark.parametrize(("real_time_factor", "expected_tiers"), [(0.4, ["T1"]), (0.01, [])])
+def test_mission_failure_scores_t1_only_when_twin_completed_and_not_suspect(
+    tmp_path, monkeypatch, real_time_factor, expected_tiers,
+):
+    output, cases = _tiny_campaign(tmp_path, episodes_per_cell=1)
+    bundle = output / "case-000001" / "attempt-000001"
+    _write_bundle(bundle, cases[0].scenario, EpisodeResult(
+        status="mission_failed", classification="behavior", sim_duration=10.0,
+        real_time_factor=real_time_factor, reason="Nav2 reported action status 6",
+    ))
+    (bundle / "metrics.json").write_text(json.dumps({"path_length_m": 3.0}), encoding="utf-8")
+
+    def fake_worker(scenario, bundle: Path, timeout, watchdog, limits, *, domain_id=None):
+        result = EpisodeResult(status="completed", classification="behavior", sim_duration=9.0)
+        _write_bundle(bundle, scenario, result)
+        return result
+
+    monkeypatch.setattr(campaign_score, "run_worker", fake_worker)
+
+    rows = score_campaign(output, WorkerLimits(), workers=1, oracle_file=None)
+    result = EpisodeResult.model_validate_json((bundle / "result.json").read_text(encoding="utf-8"))
+    assert rows[0]["tiers_hit"] == expected_tiers
+    assert [event.kind for event in result.events if event.tier == "T1"] == (
+        ["mission_failure_vs_twin"] if expected_tiers else []
+    )

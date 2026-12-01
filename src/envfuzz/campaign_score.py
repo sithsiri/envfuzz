@@ -4,17 +4,19 @@ from __future__ import annotations
 
 from concurrent.futures import ThreadPoolExecutor, as_completed
 from contextlib import closing
+import json
 from pathlib import Path
 from queue import SimpleQueue
 import sqlite3
 
 from .campaign import load_plan, reject_durable_ledger
 from .campaign_index import INDEX_TIMEOUT_S, index_error, refresh_index
-from .oracle import save_baseline
+from .oracle import save_baseline, score_with_baseline
 from .oracle_config import OracleConfig, load_oracle
-from .results import EpisodeResult
+from .results import EpisodeEvent, EpisodeResult
 from .scenario import Scenario
 from .scoring import apply_baseline, baseline_from_trials
+from .triage import suspect_reasons
 from .workers import WorkerLimits, run_worker
 
 _TWIN_CLEAR = {
@@ -55,6 +57,29 @@ def _twin_baseline(scenario: Scenario, bundle: Path, duration: float, oracle: Or
     if "map_error" in thresholds:
         thresholds["map_error"] = min(1.0, distributions["map_error"][0] + oracle.twin_map_error_margin)
     return baseline
+
+
+def _add_twin_mission_failure(
+    result: EpisodeResult, bundle: Path, twin: EpisodeResult, baseline: dict, oracle: OracleConfig,
+) -> None:
+    """Record a T1 event when the case failed its mission but its clean twin completed.
+
+    Runs that look like simulator stalls (see triage.suspect_reasons) are not attributed to
+    the environment.
+    """
+    if result.status == "completed" or twin.status != "completed" or "T1" not in oracle.tiers:
+        return
+    metrics_path = bundle / "metrics.json"
+    metrics = json.loads(metrics_path.read_text(encoding="utf-8")) if metrics_path.is_file() else {}
+    if suspect_reasons(result.model_dump(), metrics):
+        return
+    result.events.append(EpisodeEvent(
+        tier="T1", kind="mission_failure_vs_twin", sim_start=result.sim_duration,
+        details={"status": result.status, "reason": result.reason, "twin_sim_duration": twin.sim_duration,
+                 "tier_label": oracle.tiers["T1"].label},
+    ))
+    points = {tier: setting.points for tier, setting in oracle.tiers.items()}
+    result.score, result.tiers_hit = score_with_baseline(result.events, baseline, points)
 
 
 def score_campaign(root: Path, limits: WorkerLimits, workers: int, oracle_file: Path | None) -> list[dict]:
@@ -131,6 +156,7 @@ def score_campaign(root: Path, limits: WorkerLimits, workers: int, oracle_file: 
             result_path = case_bundle / "result.json"
             result = EpisodeResult.model_validate_json(result_path.read_text(encoding="utf-8"))
             apply_baseline(result, cases[case_id - 1].scenario, case_bundle, baseline, oracle)
+            _add_twin_mission_failure(result, case_bundle, twin, baseline, oracle)
         except ValueError as error:
             rows.append({
                 "case": case_id,

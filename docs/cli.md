@@ -49,7 +49,9 @@
   completed twin's `baseline.json` is saved in its attempt directory. Because a
   single twin has no spread, its position and map-error thresholds are widened
   by `twin_position_margin_m` and `twin_map_error_margin` in `oracle.yaml`
-  (default 0.1 each). Each case's `result.json` is
+  (default 0.1 each). A case that fails its mission while its twin completes
+  gets a T1 `mission_failure_vs_twin` event, unless the run is flagged as a
+  suspect simulator stall. Each case's `result.json` is
   rescored in place (left untouched if its twin did not complete) and
   `results.sqlite3` is refreshed; durable campaigns (`claims.sqlite3`) are
   refused. Pass `--oracle examples/oracle.yaml` (e.g. with

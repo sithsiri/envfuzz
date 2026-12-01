@@ -510,37 +510,29 @@ def _numbers(values: tuple[float, ...]) -> str:
 
 
 def _add_review_markers(world: ET.Element, scenario: Scenario) -> None:
-    def marker(name: str, pose: tuple[float, float, float], color: str, goal: bool) -> None:
+    def marker(name: str, x: float, y: float, color: str) -> None:
         model = ET.SubElement(world, "model", name=name)
         ET.SubElement(model, "static").text = "true"
-        ET.SubElement(model, "pose").text = _numbers((*pose, 0, 0, 0))
+        ET.SubElement(model, "pose").text = _numbers((x, y, 0, 0, 0, 0))
         link = ET.SubElement(model, "link", name="marker")
+        visual = ET.SubElement(link, "visual", name="floor_circle")
+        # Lift the thin circle slightly above z=0 to avoid z-fighting with the floor.
+        ET.SubElement(visual, "pose").text = "0 0 0.006 0 0 0"
+        # Keep review-only visuals out of rendering sensors while leaving
+        # them visible to the normal Gazebo GUI camera.
+        ET.SubElement(visual, "visibility_flags").text = "2"
+        cylinder = ET.SubElement(ET.SubElement(visual, "geometry"), "cylinder")
+        ET.SubElement(cylinder, "radius").text = "0.32"
+        ET.SubElement(cylinder, "length").text = "0.01"
+        material = ET.SubElement(visual, "material")
+        ET.SubElement(material, "ambient").text = color
+        ET.SubElement(material, "diffuse").text = color
+        ET.SubElement(material, "emissive").text = color
 
-        def visual(name: str, z: float, geometry: str, dimensions: dict[str, str]) -> None:
-            element = ET.SubElement(link, "visual", name=name)
-            ET.SubElement(element, "pose").text = f"0 0 {z} 0 0 0"
-            # Keep review-only visuals out of rendering sensors while leaving
-            # them visible to the normal Gazebo GUI camera.
-            ET.SubElement(element, "visibility_flags").text = "2"
-            shape = ET.SubElement(ET.SubElement(element, "geometry"), geometry)
-            for dimension, value in dimensions.items():
-                ET.SubElement(shape, dimension).text = value
-            material = ET.SubElement(element, "material")
-            ET.SubElement(material, "ambient").text = color
-            ET.SubElement(material, "diffuse").text = color
-            ET.SubElement(material, "emissive").text = color
-
-        visual("base", 0.012, "cylinder", {"radius": "0.32", "length": "0.02"})
-        visual("beacon", 0.25, "cylinder", {"radius": "0.035", "length": "0.48"})
-        if goal:
-            visual("goal_cap", 0.56, "cone", {"radius": "0.13", "length": "0.18"})
-        else:
-            visual("start_cap", 0.55, "sphere", {"radius": "0.12"})
-
-    # Float the review pointers above the robot and its planar LiDAR scan.
-    marker("envfuzz_start_marker", (scenario.start.x, scenario.start.y, 1.0), "0.08 0.38 1 1", False)
+    # Review-only circles sit on the floor; they have no collision geometry.
+    marker("envfuzz_start_marker", scenario.start.x, scenario.start.y, "0.08 0.38 1 1")
     for index, goal in enumerate(scenario.goals, 1):
-        marker(f"envfuzz_goal_marker_{index:02d}", (goal.x, goal.y, 1.0), "0.12 0.92 0.24 1", True)
+        marker(f"envfuzz_goal_marker_{index:02d}", goal.x, goal.y, "0.12 0.92 0.24 1")
 
 
 def _add_static_model(

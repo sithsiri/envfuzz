@@ -31,9 +31,10 @@ campaign, or replay selection while preserving normal execution when video is di
 - **THEN** the replay bundle includes a video of Gazebo's rendered simulator
   view and a bundle-relative reference to it
 - **AND** the graphical view marks the robot's start and each navigation goal
-  with distinct colors and shapes
-- **AND** those review-only markers are elevated above the robot's planar
-  sensing layer
+  with distinct colors
+- **AND** those review-only markers are rendered as flat circles on the floor,
+  without obscuring the robot
+- **AND** the markers have no collision geometry
 - **AND** their visibility flags exclude them from robot rendering sensors
   while leaving them visible in the Gazebo GUI
 

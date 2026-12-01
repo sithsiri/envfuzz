@@ -158,8 +158,10 @@ The Docker backend uses the image recorded in the original attempt's
 `worker.json`, so replay runs with the same EnvFuzz code and simulator setup.
 Pass `--docker-image` to override it. Graphical replay uses a matching
 `<original-image>-video` image by default; pass `--video-docker-image` to
-override it. Build the separate graphical replay image after
-building the base image:
+override it. For the standard `envfuzz:jazzy` and `envfuzz:jazzy-video` build
+and rebuild commands, see [Build or rebuild the Docker images](../README.md#build-or-rebuild-the-docker-images).
+To use campaign-specific tags instead, build the graphical replay image after
+the base image:
 
 ```sh
 docker build -t envfuzz:campaign .

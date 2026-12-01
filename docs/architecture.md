@@ -5,6 +5,22 @@ optional ROS 2/Gazebo runtime. This keeps validation, compilation, scoring, and
 campaign bookkeeping testable without a simulator while allowing live episodes
 to exercise the full navigation stack.
 
+## Simplified overview
+
+```mermaid
+flowchart LR
+    Inputs["Scenario & campaign<br/>world, goals, settings"] --> Engine["EnvFuzz<br/>validate, build, run"]
+    Engine --> Runtime["ROS 2 + Gazebo<br/>Nav2 simulates the robot"]
+    Runtime --> Evidence["Evidence & review<br/>scores, bundles, plots, GUI"]
+```
+
+**Talk track:** Define a scenario or campaign; EnvFuzz validates it, builds the
+world, and runs an episode in ROS 2 and Gazebo. It scores the outcome against
+configured oracles and, for campaign scoring, clean twins, then saves replayable
+results for review.
+
+Presentation export: [simplified architecture diagram (PNG)](figures/architecture-overview.png).
+
 ```mermaid
 flowchart LR
     subgraph Inputs["Inputs and entry points"]
@@ -12,6 +28,7 @@ flowchart LR
         Config["Nav2 / oracle / profile config"]
         CLI["envfuzz CLI"]
         CampaignYAML["Campaign YAML"]
+        ReviewUI["Campaign review GUI"]
     end
 
     subgraph Core["Simulator-free Python contracts"]
@@ -21,7 +38,10 @@ flowchart LR
         Runner["Episode runner<br/>simulation timeout + wall watchdog"]
         Contract["Result contracts<br/>EpisodeResult + schemas"]
         Oracle["Oracle + scoring<br/>baseline calibration and detectors"]
-        Evidence["Reports / analysis / review<br/>metrics, plots, corpus, replay"]
+        Triage["Failure triage<br/>suspect simulator stalls"]
+        TwinScore["Campaign scorer<br/>clean twins + per-case baselines"]
+        Evidence["Reports / analysis / presentation evidence<br/>metrics, plots, corpus"]
+        Review["Campaign review<br/>summary, triage, artifact review"]
     end
 
     subgraph Runtime["Optional ROS 2 + Gazebo runtime"]
@@ -40,13 +60,16 @@ flowchart LR
         Trace["Telemetry and diagnostics<br/>telemetry, maps, logs, metrics"]
         Campaign["Campaign directory<br/>plan, results.csv, case attempts"]
         Baseline["Baseline bundle"]
+        TwinBundle["Clean-twin bundles<br/>attempts + per-case baselines"]
     end
 
     YAML --> CLI
     CampaignYAML --> CLI
     Config --> CLI
+    ReviewUI --> Review
     CLI --> Scenario
     CLI --> Generate
+    CLI --> TwinScore
     Scenario --> Compile
     Generate --> Scenario
     Generate --> Runner
@@ -80,16 +103,30 @@ flowchart LR
     Bundle --> Evidence
     Generate --> Campaign
     Bundle --> Campaign
-    Campaign --> Evidence
-    Evidence -. replay original inputs .-> Runner
+    Campaign --> TwinScore
+    Bundle --> TwinScore
+    TwinScore --> Runner
+    Contract --> TwinBundle
+    TwinBundle --> TwinScore
+    TwinScore -->|rescores| Bundle
+    TwinScore -->|updates campaign index| Campaign
+    Bundle --> Triage
+    Triage --> TwinScore
+    Campaign --> Review
+    Bundle --> Review
+    Triage --> Review
+    CLI -. replay original inputs .-> Runner
+    Review -. request replay .-> Runner
 
     classDef deterministic fill:#e8f3ff,stroke:#2463a6,color:#102a43
     classDef runtime fill:#fff3df,stroke:#b36b00,color:#4a2b00
     classDef artifact fill:#eaf7ea,stroke:#398439,color:#173b17
-    class Scenario,Compile,Generate,Runner,Contract,Oracle,Evidence deterministic
+    class Scenario,Compile,Generate,Runner,Contract,Oracle,Triage,TwinScore,Evidence,Review deterministic
     class Launch,Gazebo,Bridge,Nav,Mapping,MapAdapter,Mission,Timeline runtime
-    class Bundle,Trace,Campaign,Baseline artifact
+    class Bundle,Trace,Campaign,Baseline,TwinBundle artifact
 ```
+
+Presentation export: [architecture diagram (PNG)](figures/architecture.png).
 
 ## Main paths
 
@@ -101,11 +138,17 @@ flowchart LR
 - **Fuzzing and campaigns:** `Generate` creates seeded valid scenarios or a
   frozen campaign plan. Each case uses the same episode path, while campaign
   indexing and attempt/worker bookkeeping preserve resumability and
-  reproducibility.
+  reproducibility. `campaign-score` selects behavior attempts, runs a clean
+  obstacle-free twin for each case when needed, calibrates a per-case baseline,
+  and rescales the original result. Suspect simulator stalls are not attributed
+  to the environment; twin attempts and baselines remain in the campaign's
+  durable artifacts.
 - **Replay and review:** a saved bundle supplies the original scenario and
   runtime settings. Replay uses the same runner, and `Evidence` compares
   signatures, telemetry, maps, logs, and oracle events before a case is treated
-  as reproducible evidence.
+  as reproducible evidence. The campaign review GUI summarizes campaign
+  outcomes, surfaces suspect-run triage, and links case artifacts and replay
+  evidence for manual review.
 
 The episode deadline is based on **simulation time**. Wall-clock time is used
 only by the runner/watchdog to detect startup or infrastructure stalls.

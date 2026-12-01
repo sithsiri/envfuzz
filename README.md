@@ -49,6 +49,39 @@ docker run --rm -v "$PWD/runs:/workspace/envfuzz/runs" envfuzz:jazzy \
 Use a new output directory for each live run or replay. The mount keeps the
 results on your machine after Docker exits.
 
+## Build or rebuild the Docker images
+
+Run these commands from the repository root. Rebuild the base image after
+changing EnvFuzz code or the simulator setup. Rebuild the video image after the
+base image, or after changing `docker/Dockerfile.video` or
+`docker/video-entrypoint.sh`:
+
+```sh
+docker build -t envfuzz:jazzy .
+docker build -f docker/Dockerfile.video \
+  --build-arg ENVFUZZ_BASE_IMAGE=envfuzz:jazzy \
+  -t envfuzz:jazzy-video .
+```
+
+The first image runs normal simulations. The second adds Xvfb and FFmpeg for
+`envfuzz replay ... --video`. Docker reuses unchanged build layers, so rerunning
+these commands after edits rebuilds the affected layers and refreshes both
+images.
+
+The review GUI defaults to the image recorded in each attempt's `worker.json`
+and appends `-video` for recorded replays. If a campaign was run with another
+tag, rebuild using that same tag and its `-video` variant, or override both
+images when starting review. For example, to force the standard images:
+
+```sh
+envfuzz review runs/ --serve --replay-backend docker \
+  --docker-image envfuzz:jazzy \
+  --video-docker-image envfuzz:jazzy-video
+```
+
+Restart the review server after rebuilding or changing image tags so new replay
+jobs use the updated images.
+
 ## Run an experiment
 
 Use the same Docker invocation and mount from the example, replacing the

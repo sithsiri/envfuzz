@@ -37,8 +37,13 @@ def test_scene_broadcaster_is_only_added_for_graphical_replay():
     assert graphical.find(".//model[@name='envfuzz_start_marker']") is not None
     assert graphical.find(".//model[@name='envfuzz_goal_marker_01']") is not None
     for marker in graphical.findall(".//model[@name='envfuzz_start_marker']") + graphical.findall(".//model[@name='envfuzz_goal_marker_01']"):
-        assert float(marker.findtext("pose").split()[2]) == 1.0
-        assert marker.findtext(".//visual/visibility_flags") == "2"
+        assert float(marker.findtext("pose").split()[2]) == 0.0
+        assert marker.find(".//collision") is None
+        visual = marker.find(".//visual")
+        assert visual.get("name") == "floor_circle"
+        assert float(visual.findtext("pose").split()[2]) == pytest.approx(0.006)
+        assert float(visual.findtext(".//cylinder/length")) == pytest.approx(0.01)
+        assert visual.findtext("visibility_flags") == "2"
     assert headless.find(".//model[@name='envfuzz_start_marker']") is None
     assert headless.find(".//model[@name='envfuzz_goal_marker_01']") is None
 

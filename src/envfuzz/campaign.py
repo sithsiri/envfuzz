@@ -116,6 +116,14 @@ def run_campaign(
     if retries < 0:
         raise ValueError("Retries must be nonnegative")
     reject_durable_ledger(output)
+    complete = _run_sequential_cases(manifest, cases, output, video, retries)
+    refresh_index(output)
+    return complete
+
+
+def _run_sequential_cases(
+    manifest: Campaign, cases: list[Case], output: Path, video: bool, retries: int,
+) -> bool:
     rows = []
     for index, case in enumerate(cases, 1):
         directory = output / f"case-{index:06d}"

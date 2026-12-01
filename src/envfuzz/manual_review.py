@@ -10,6 +10,7 @@ from typing import Literal
 from pydantic import BaseModel, ConfigDict, Field
 
 from .campaign_index import refresh_index
+from .triage import suspect_reasons
 
 MANUAL_REVIEW_SCHEMA_VERSION = "1"
 
@@ -93,12 +94,13 @@ def export_failure_candidates(root: Path, output_json: Path, output_csv: Path) -
         challenge = case_data["scenario"].get("challenge", {})
         record = reviews.get(case, {}).get(attempt)
         result_path = (root / bundle / "result.json").resolve()
+        result_data = None
         try:
             result_path.relative_to(root)
             result_data = json.loads(result_path.read_text(encoding="utf-8"))
             sim_duration = result_data.get("sim_duration")
-        except (OSError, ValueError, TypeError):
-            sim_duration = None
+        except (OSError, ValueError, TypeError, AttributeError):
+            result_data, sim_duration = None, None
         metrics = {}
         metrics_path = result_path.parent / "metrics.json"
         try:
@@ -118,6 +120,7 @@ def export_failure_candidates(root: Path, output_json: Path, output_csv: Path) -
             "sim_duration": sim_duration,
             "metrics": metrics,
             "classification": classification,
+            "suspect_reasons": suspect_reasons(result_data, metrics),
             "bundle": bundle,
             "width_bin": challenge.get("width_bin"),
             "clutter_count": challenge.get("clutter_count"),
@@ -136,7 +139,7 @@ def export_failure_candidates(root: Path, output_json: Path, output_csv: Path) -
     output_json.write_text(json.dumps(report, indent=2) + "\n", encoding="utf-8")
     fields = list(candidates[0]) if candidates else [
         "campaign", "case", "attempt", "layout", "strategy", "status", "sim_duration", "metrics", "classification",
-        "bundle", "width_bin", "clutter_count", "goal_distance_bin", "review_status",
+        "suspect_reasons", "bundle", "width_bin", "clutter_count", "goal_distance_bin", "review_status",
         "failure_category", "root_cause_category", "confidence", "reproducibility",
         "presentation_candidate", "video",
     ]

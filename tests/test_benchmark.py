@@ -1,4 +1,6 @@
 import csv
+import sqlite3
+from contextlib import closing
 from pathlib import Path
 
 from envfuzz.benchmark import route_exists, sample_scenarios
@@ -65,6 +67,9 @@ def test_campaign_resume_keeps_completed_cases_and_retries_infrastructure(tmp_pa
     with (output / "results.csv").open(encoding="utf-8") as handle:
         rows = list(csv.DictReader(handle))
     assert [row["status"] for row in rows] == ["completed", "completed"]
+    # Sequential campaigns are indexed so the review GUI can discover them.
+    with closing(sqlite3.connect(output / "results.sqlite3")) as database:
+        assert database.execute("SELECT COUNT(*) FROM attempts").fetchone()[0] == 3
 
 
 def test_campaign_pauses_when_infrastructure_retries_are_exhausted(tmp_path, monkeypatch):

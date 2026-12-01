@@ -22,6 +22,8 @@ from .manual_review import (
     load_manual_reviews,
     upsert_manual_review,
 )
+from .review_plot import render_case_svg
+from .review_summary import campaign_summary
 
 
 class ReplayJobs:
@@ -467,6 +469,34 @@ def create_handler(
                     self._json(200, {"campaign": selected.name, "candidates": candidates})
                 except (OSError, ValueError, KeyError) as error:
                     self._json(500, {"error": str(error)})
+            elif parsed.path == "/api/summary":
+                try:
+                    selected = self.selected_campaign(parse_qs(parsed.query).get("campaign", [None])[0])
+                    if selected is None:
+                        self._json(400, {"error": "Select a campaign"})
+                        return
+                    self._json(200, campaign_summary(candidate_report(selected)["candidates"]))
+                except (OSError, ValueError, KeyError) as error:
+                    self._json(500, {"error": str(error)})
+            elif parsed.path.startswith("/api/cases/") and parsed.path.endswith("/plot.svg"):
+                pieces = parsed.path.strip("/").split("/")
+                try:
+                    selected = self.selected_campaign(parse_qs(parsed.query).get("campaign", [None])[0])
+                    if selected is None or len(pieces) != 6:
+                        self._json(400, {"error": "Select a campaign and case"})
+                        return
+                    detail = candidate_detail(selected, int(pieces[2]), int(pieces[4]))
+                    events = (detail["result"] or {}).get("events", [])
+                    data = render_case_svg(detail["scenario"], detail["telemetry"], events).encode("utf-8")
+                except (ValueError, KeyError) as error:
+                    self._json(404, {"error": str(error)})
+                    return
+                self.send_response(200)
+                self.send_header("Content-Type", "image/svg+xml")
+                self.send_header("Content-Length", str(len(data)))
+                self.send_header("Cache-Control", "no-store")
+                self.end_headers()
+                self.wfile.write(data)
             elif parsed.path.startswith("/api/cases/"):
                 pieces = parsed.path.strip("/").split("/")
                 if len(pieces) == 5:

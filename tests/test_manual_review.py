@@ -1,5 +1,4 @@
 import json
-import subprocess
 import threading
 from http.server import ThreadingHTTPServer
 from urllib.error import HTTPError

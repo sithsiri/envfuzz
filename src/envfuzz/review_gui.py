@@ -653,12 +653,28 @@ select,input,textarea,button{font:inherit;margin:4px 4px 4px 0;padding:8px}
 .candidate:hover{border-color:#175cd3}
 .candidate.selected{border:2px solid #175cd3}
 .status{display:inline-block;padding:2px 8px;border-radius:999px;background:#fef0c7;color:#93370d}
+.suspect{display:inline-block;padding:2px 8px;border-radius:999px;background:#fee4e2;color:#b42318;font-size:12px;font-weight:600}
+.reason{font-size:12px;color:#475467;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;margin-top:4px}
+#summary{border:1px solid #d0d5dd;border-radius:8px;padding:10px;margin-bottom:10px;background:white;font-size:13px}
+#summary:empty{display:none}
+.summary-stats{display:flex;flex-wrap:wrap;gap:4px 12px;margin-bottom:4px}
+.summary-tables{display:grid;grid-template-columns:1fr 1fr;gap:8px;margin-top:6px}
+#summary table{width:100%;border-collapse:collapse;font-size:12px}
+#summary th,#summary td{text-align:left;padding:2px 4px;border-bottom:1px solid #eaecf0}
+.trajectory-plot{max-width:100%;height:auto;display:block;border:1px solid #d0d5dd;border-radius:8px;margin:12px 0}
+details{margin:8px 0}
+summary{cursor:pointer;font-weight:600;padding:4px 0}
+.inline-status{display:inline-block;margin:4px 0;font-size:13px;color:#067647}
+.inline-status.error{color:#b42318}
+.cancel-job{padding:2px 8px;margin-left:8px;font-size:12px}
+.job{border:1px solid #eaecf0;border-radius:6px;padding:8px;margin:6px 0}
 pre{max-height:280px;overflow:auto;background:#f2f4f7;padding:12px}
 label{display:block;margin-top:8px}
 </style>
 <header><strong>EnvFuzz campaign review</strong> <select id="campaign"><option value="">Select a campaign</option></select></header>
 <main>
 <section id="queue">
+<div id="summary"></div>
 <div>
 <select id="layout"><option value="">All layouts</option><option>apartment</option><option>corridor</option><option>open_room</option></select>
 <select id="strategy"><option value="">All strategies</option><option>uniform</option><option>stratified</option><option>coverage</option></select>
@@ -669,6 +685,7 @@ label{display:block;margin-top:8px}
 <select id="failure_category"><option value="">All categories</option><option>unknown</option><option>planning</option><option>localization</option><option>perception</option><option>control</option><option>recovery</option><option>infrastructure</option><option>oracle</option><option>scenario</option></select>
 <select id="confidence"><option value="">All confidence</option><option>low</option><option>medium</option><option>high</option></select>
 <select id="reproducibility"><option value="">Any reproducibility</option><option>unknown</option><option>reproducible</option><option>not_reproducible</option></select>
+<select id="suspect_filter"><option value="">All runs</option><option value="only">Suspect only</option><option value="hide">Hide suspect</option></select>
 </div>
 <div id="candidates">Loading...</div>
 </section>
@@ -676,9 +693,15 @@ label{display:block;margin-top:8px}
 </main>
 <script>
 const escapeHtml=(s)=>String(s??"").replace(/[&<>"']/g,c=>({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]));
-let activeCase=null,activeAttempt=null,queueRequest=0,detailRequest=0;
+let activeCase=null,activeAttempt=null,activeStatus=null,queueRequest=0,detailRequest=0,summaryRequest=0;
 const campaignId=()=>document.getElementById("campaign").value;
 const campaignQuery=()=>`campaign=${encodeURIComponent(campaignId())}`;
+const FORM_FIELDS=["review_status","failure_category","root_cause_category","confidence","reproducibility","evidence_summary"];
+const setStatus=(el,text,isError)=>{
+ if(!el)return;
+ el.textContent=text||"";
+ el.className=isError?"inline-status error":"inline-status";
+};
 async function loadCampaigns(){
  const select=document.getElementById("campaign");
  try{
@@ -688,13 +711,40 @@ async function loadCampaigns(){
   if(campaigns.length===1) select.value=campaigns[0].id;
   if(campaigns.length===0) document.getElementById("candidates").textContent="No campaigns found. Choose a directory containing campaign folders with results.sqlite3.";
   else if(campaigns.length>1) document.getElementById("candidates").textContent="Select a campaign to load its review queue.";
-  if(select.value) loadCandidates();
+  if(select.value){loadSummary();loadCandidates();}
  }catch(error){document.getElementById("candidates").textContent=`Could not load campaigns: ${escapeHtml(error.message||String(error))}`;}
+}
+async function loadSummary(){
+ const request=++summaryRequest, selectedCampaign=campaignId(), el=document.getElementById("summary");
+ if(!selectedCampaign){el.innerHTML="";return;}
+ try{
+  const response=await fetch(`/api/summary?${campaignQuery()}`);
+  const s=await response.json().catch(()=>({}));
+  if(request!==summaryRequest||selectedCampaign!==campaignId())return;
+  if(!response.ok){el.innerHTML=`<small>${escapeHtml(s.error||`Summary unavailable (${response.status})`)}</small>`;return;}
+  const total=Number(s.total)||0, suspect=Number(s.suspect)||0, presentation=Number(s.presentation_candidates)||0;
+  const rev=s.review&&typeof s.review==="object"?s.review:{};
+  const reviewed=(Number(rev.confirmed)||0)+(Number(rev.rejected)||0);
+  const statuses=Object.entries(s.by_status||{}).sort(([a],[b])=>a.localeCompare(b)).map(([k,v])=>`${escapeHtml(k)}: ${escapeHtml(v)}`).join(", ");
+  const tiers=Object.entries(s.by_tier||{}).filter(([,v])=>Number(v)>0).sort(([a],[b])=>a.localeCompare(b)).map(([k,v])=>`${escapeHtml(k)}: ${escapeHtml(v)}`).join(", ");
+  const table=(title,obj)=>{
+   const rows=Object.entries(obj||{}).sort(([a],[b])=>a.localeCompare(b));
+   if(!rows.length)return "";
+   return `<table><thead><tr><th>${escapeHtml(title)}</th><th>Failed / Total</th></tr></thead><tbody>${rows.map(([k,v])=>`<tr><td>${escapeHtml(k)}</td><td>${escapeHtml(v?.failed??0)} / ${escapeHtml(v?.total??0)}</td></tr>`).join("")}</tbody></table>`;
+  };
+  const layoutTable=table("Layout",s.by_layout), strategyTable=table("Strategy",s.by_strategy);
+  el.innerHTML=`<div class="summary-stats"><strong>Total: ${escapeHtml(total)}</strong><span>Reviewed: ${escapeHtml(reviewed)} / ${escapeHtml(total)}</span><span>Suspect: ${escapeHtml(suspect)}</span><span>Presentation: ${escapeHtml(presentation)}</span></div>`
+   +`<div><small>Statuses: ${statuses||"none"}</small></div>`
+   +(tiers?`<div><small>Tiers: ${tiers}</small></div>`:"")
+   +(layoutTable||strategyTable?`<div class="summary-tables">${layoutTable}${strategyTable}</div>`:"");
+ }catch(error){
+  if(request===summaryRequest&&selectedCampaign===campaignId()) el.innerHTML=`<small>Could not load summary: ${escapeHtml(error.message||String(error))}</small>`;
+ }
 }
 async function loadCandidates(){
  const request=++queueRequest, selectedCampaign=campaignId();
  const element=document.getElementById("candidates");
- if(!selectedCampaign){activeCase=null;activeAttempt=null;document.getElementById("detail").innerHTML="<h2>Select a campaign</h2>";return;}
+ if(!selectedCampaign){activeCase=null;activeAttempt=null;activeStatus=null;document.getElementById("detail").innerHTML="<h2>Select a campaign</h2>";element.textContent="Select a campaign to load its review queue.";return;}
  element.innerHTML="Loading...";
  const filters=["layout","strategy","status","review_status","failure_category","confidence","reproducibility"].map(id=>{const v=document.getElementById(id).value;return v?`${id}=${encodeURIComponent(v)}`:""});
  try{
@@ -702,19 +752,34 @@ async function loadCandidates(){
   if(!response.ok) throw new Error(`Candidate request failed (${response.status})`);
   const data=await response.json();
   if(request!==queueRequest||selectedCampaign!==campaignId()) return;
-  let candidates=Array.isArray(data.candidates)?data.candidates:[];
+  const allCandidates=Array.isArray(data.candidates)?data.candidates:[];
   const sort=document.getElementById("sort_by"), previous=sort.value;
-  const metricKeys=[...new Set(candidates.flatMap(c=>Object.entries(c.metrics||{}).filter(([,v])=>typeof v==="number"&&Number.isFinite(v)).map(([k])=>k)))].sort();
+  const metricKeys=[...new Set(allCandidates.flatMap(c=>Object.entries(c.metrics||{}).filter(([,v])=>typeof v==="number"&&Number.isFinite(v)).map(([k])=>k)))].sort();
   sort.innerHTML='<option value="case">Sort: case</option><option value="sim_duration">Simulation duration</option>'+metricKeys.map(k=>`<option value="metric:${escapeHtml(k)}">Metric: ${escapeHtml(k)}</option>`).join("");
   if([...sort.options].some(o=>o.value===previous)) sort.value=previous;
+  const suspectFilter=document.getElementById("suspect_filter").value;
+  let candidates=allCandidates.filter(c=>{
+   const suspect=Array.isArray(c.suspect_reasons)&&c.suspect_reasons.length>0;
+   return suspectFilter==="only"?suspect:suspectFilter==="hide"?!suspect:true;
+  });
   const sortValue=c=>sort.value==="sim_duration"?c.sim_duration:sort.value.startsWith("metric:")?(c.metrics||{})[sort.value.slice(7)]:c.case;
   const direction=document.getElementById("sort_order").value==="desc"?-1:1;
   candidates.sort((a,b)=>{const x=sortValue(a),y=sortValue(b);if(x==null&&y==null)return a.case-b.case;if(x==null)return 1;if(y==null)return -1;return (x-y)*direction||a.case-b.case||a.attempt-b.attempt});
-  element.innerHTML=candidates.map(c=>`<div class="candidate" data-case="${c.case}" data-attempt="${c.attempt}">
-  <strong>Case ${c.case}, attempt ${c.attempt}</strong><br>
-  <span class="status">${escapeHtml(c.status)}</span> ${escapeHtml(c.layout)} / ${escapeHtml(c.strategy)}<br>
-  <small>Simulation: ${c.sim_duration==null?"unknown":`${Number(c.sim_duration).toFixed(2)} s`}</small>
-  </div>`).join("")||"No matching candidates";
+  element.innerHTML=candidates.map(c=>{
+   const tiers=Array.isArray(c.tiers_hit)?c.tiers_hit:[];
+   const suspect=Array.isArray(c.suspect_reasons)?c.suspect_reasons:[];
+   const scoreParts=[];
+   if(c.score!=null) scoreParts.push(`Score: ${escapeHtml(c.score)}`);
+   if(tiers.length) scoreParts.push(`Tiers: ${tiers.map(escapeHtml).join(", ")}`);
+   const selected=c.case===activeCase&&c.attempt===activeAttempt?" selected":"";
+   const simText=c.sim_duration==null||!Number.isFinite(Number(c.sim_duration))?"unknown":`${escapeHtml(Number(c.sim_duration).toFixed(2))} s`;
+   return `<div class="candidate${selected}" data-case="${escapeHtml(c.case)}" data-attempt="${escapeHtml(c.attempt)}">
+   <strong>Case ${escapeHtml(c.case)}, attempt ${escapeHtml(c.attempt)}</strong>${suspect.length?` <span class="suspect" title="${escapeHtml(suspect.join(", "))}">suspect</span>`:""}<br>
+   <span class="status">${escapeHtml(c.status)}</span> ${escapeHtml(c.layout)} / ${escapeHtml(c.strategy)}<br>
+   <small>Simulation: ${simText}${scoreParts.length?" · "+scoreParts.join(" · "):""}</small>
+   ${c.reason?`<div class="reason" title="${escapeHtml(c.reason)}">${escapeHtml(c.reason)}</div>`:""}
+   </div>`;
+  }).join("")||"No matching candidates";
   document.querySelectorAll(".candidate").forEach(el=>el.onclick=()=>openCandidate(+el.dataset.case,+el.dataset.attempt));
  }catch(error){
   element.innerHTML=`<div>Could not load candidates: ${escapeHtml(error.message||String(error))}</div>`;
@@ -722,97 +787,147 @@ async function loadCandidates(){
 }
 async function openCandidate(caseId,attempt){
  const request=++detailRequest, selectedCampaign=campaignId();
- activeCase=caseId;activeAttempt=attempt;
  document.querySelectorAll(".candidate").forEach(el=>el.classList.toggle("selected",+el.dataset.case===caseId&&+el.dataset.attempt===attempt));
- const d=await fetch(`/api/cases/${caseId}/attempts/${attempt}?${campaignQuery()}`).then(r=>r.json());
- if(request!==detailRequest||selectedCampaign!==campaignId()) return;
- if(d.error){document.getElementById("detail").innerHTML=escapeHtml(d.error);return;}
- const c=d.candidate,r=d.review||{};
- const artifact=(name,label)=>d.artifacts[name]?`<a href="/artifact?${campaignQuery()}&path=${encodeURIComponent(c.bundle+"/"+(name==="diagnostics"?"diagnostics.html":name==="trajectory"?"trajectory.svg":name==="logs"?"logs.txt":name==="video_metadata"?"video.json":"video.json"))}" target="_blank">${label}</a>`:"";
- const videoArtifact=d.artifacts.video?`<p><video controls style="max-width:100%"><source src="/artifact?${campaignQuery()}&path=${encodeURIComponent(c.bundle+"/episode.mp4")}" type="video/mp4"></video></p>`:"";
- const videoStatus=d.video?`<p>Video: ${escapeHtml(d.video.status)}${d.video.reason?" — "+escapeHtml(d.video.reason):""} ${artifact("video_metadata","metadata")}</p>`:`<p>Video: not recorded</p>`;
- document.getElementById("detail").innerHTML=`<h2>Case ${c.case}, attempt ${c.attempt}</h2>
- <p><span class="status">${escapeHtml(c.status)}</span> ${escapeHtml(c.layout)} / ${escapeHtml(c.strategy)}</p>
- <p>${artifact("diagnostics","Diagnostics")} ${artifact("trajectory","Trajectory")} ${artifact("logs","Logs")}</p>
- ${videoArtifact}
- ${videoStatus}
- <h3>Result</h3><pre>${escapeHtml(JSON.stringify(d.result,null,2))}</pre>
- <h3>Metrics</h3><pre>${escapeHtml(JSON.stringify(d.metrics,null,2))}</pre>
- <h3>Scenario</h3><pre>${escapeHtml(JSON.stringify(d.scenario,null,2))}</pre>
- <h3>Replay</h3>
- <label>Repeats <input id="repeats" type="number" min="1" max="3" value="1"></label>
- <label><input id="video" type="checkbox"> Request video</label>
- <button id="start-replay-button" data-case="${c.case}" data-attempt="${c.attempt}" data-bundle="${escapeHtml(c.bundle)}">Replay</button>
- <div id="jobs"></div>
- <h3>Manual review</h3>
- <form id="review" onsubmit="saveReview(event,${c.case},${c.attempt})">
- <label>Review status <select id="review_status"><option>reviewing</option><option>confirmed</option><option>rejected</option><option>unreviewed</option></select></label>
- <label>Failure category <select id="failure_category"><option>unknown</option><option>planning</option><option>localization</option><option>perception</option><option>control</option><option>recovery</option><option>infrastructure</option><option>oracle</option><option>scenario</option></select></label>
- <label>Root cause <select id="root_cause_category"><option>unknown</option><option>blocked_route</option><option>localization_drift</option><option>sensor_degradation</option><option>stale_map</option><option>stuck_recovery</option><option>startup_stall</option><option>resource_contention</option><option>incorrect_result_classification</option></select></label>
- <label>Confidence <select id="confidence"><option value="">-</option><option>low</option><option>medium</option><option>high</option></select></label>
- <label>Reproducibility <select id="reproducibility"><option>unknown</option><option>reproducible</option><option>not_reproducible</option></select></label>
- <label>Evidence summary<textarea id="evidence_summary" rows="4"></textarea></label>
- <label><input id="presentation_candidate" type="checkbox"> Presentation candidate</label>
- <button type="submit">Save review</button>
- </form>`;
- for(const id of ["review_status","failure_category","root_cause_category","confidence","reproducibility","evidence_summary"]) document.getElementById(id).value=r[id]||document.getElementById(id).value;
- document.getElementById("presentation_candidate").checked=!!r.presentation_candidate;
- const replayButton=document.getElementById("start-replay-button");
- replayButton.onclick=()=>startReplay(
-   Number(replayButton.dataset.case),
-   Number(replayButton.dataset.attempt),
-   replayButton.dataset.bundle
- );
- refreshJobs();
+ try{
+  const response=await fetch(`/api/cases/${encodeURIComponent(caseId)}/attempts/${encodeURIComponent(attempt)}?${campaignQuery()}`);
+  const d=await response.json().catch(()=>({}));
+  if(request!==detailRequest||selectedCampaign!==campaignId()) return;
+  if(!response.ok||d.error){document.getElementById("detail").textContent=d.error||`Could not load case (${response.status})`;return;}
+  const c=d.candidate||{}, r=d.review||{}, artifacts=d.artifacts||{};
+  activeCase=caseId;activeAttempt=attempt;activeStatus=c.status??null;
+  const suspect=Array.isArray(c.suspect_reasons)?c.suspect_reasons:[];
+  const artifact=(name,label)=>artifacts[name]?`<a href="/artifact?${campaignQuery()}&path=${encodeURIComponent((c.bundle||"")+"/"+(name==="diagnostics"?"diagnostics.html":name==="trajectory"?"trajectory.svg":name==="logs"?"logs.txt":"video.json"))}" target="_blank">${escapeHtml(label)}</a>`:"";
+  const videoArtifact=artifacts.video?`<p><video controls style="max-width:100%"><source src="/artifact?${campaignQuery()}&path=${encodeURIComponent((c.bundle||"")+"/episode.mp4")}" type="video/mp4"></video></p>`:"";
+  const videoStatus=d.video?`<p>Video: ${escapeHtml(d.video.status)}${d.video.reason?" — "+escapeHtml(d.video.reason):""} ${artifact("video_metadata","metadata")}</p>`:`<p>Video: not recorded</p>`;
+  document.getElementById("detail").innerHTML=`<h2>Case ${escapeHtml(c.case)}, attempt ${escapeHtml(c.attempt)}</h2>
+  <p><span class="status">${escapeHtml(c.status)}</span> ${escapeHtml(c.layout)} / ${escapeHtml(c.strategy)}${suspect.length?` <span class="suspect">suspect</span> <small>${suspect.map(escapeHtml).join(", ")}</small>`:""}</p>
+  <img id="trajectory-plot" class="trajectory-plot" alt="Navigation trajectory">
+  <p>${artifact("diagnostics","Diagnostics")} ${artifact("trajectory","Trajectory")} ${artifact("logs","Logs")}</p>
+  ${videoArtifact}
+  ${videoStatus}
+  <details><summary>Result</summary><pre>${escapeHtml(JSON.stringify(d.result,null,2))}</pre></details>
+  <details><summary>Metrics</summary><pre>${escapeHtml(JSON.stringify(d.metrics,null,2))}</pre></details>
+  <details><summary>Scenario</summary><pre>${escapeHtml(JSON.stringify(d.scenario,null,2))}</pre></details>
+  <h3>Replay</h3>
+  <label>Repeats <input id="repeats" type="number" min="1" max="3" value="1"></label>
+  <label><input id="video" type="checkbox"> Request video</label>
+  <button id="start-replay-button" data-case="${escapeHtml(c.case)}" data-attempt="${escapeHtml(c.attempt)}" data-bundle="${escapeHtml(c.bundle)}">Replay</button>
+  <div id="replay-status" class="inline-status" role="status"></div>
+  <div id="jobs"></div>
+  <h3>Manual review</h3>
+  <form id="review">
+  <label>Review status <select id="form_review_status"><option>reviewing</option><option>confirmed</option><option>rejected</option><option>unreviewed</option></select></label>
+  <label>Failure category <select id="form_failure_category"><option>unknown</option><option>planning</option><option>localization</option><option>perception</option><option>control</option><option>recovery</option><option>infrastructure</option><option>oracle</option><option>scenario</option></select></label>
+  <label>Root cause <select id="form_root_cause_category"><option>unknown</option><option>blocked_route</option><option>localization_drift</option><option>sensor_degradation</option><option>stale_map</option><option>stuck_recovery</option><option>startup_stall</option><option>resource_contention</option><option>incorrect_result_classification</option></select></label>
+  <label>Confidence <select id="form_confidence"><option value="">-</option><option>low</option><option>medium</option><option>high</option></select></label>
+  <label>Reproducibility <select id="form_reproducibility"><option>unknown</option><option>reproducible</option><option>not_reproducible</option></select></label>
+  <label>Evidence summary<textarea id="form_evidence_summary" rows="4"></textarea></label>
+  <label><input id="form_presentation_candidate" type="checkbox"> Presentation candidate</label>
+  <div><button type="submit">Save review</button> <span id="review-status" class="inline-status" role="status"></span></div>
+  </form>`;
+  const plot=document.getElementById("trajectory-plot");
+  if(plot){
+   plot.onerror=()=>{const msg=document.createElement("p");msg.textContent="No trajectory recorded";if(plot.parentNode)plot.parentNode.replaceChild(msg,plot);};
+   plot.src=`/api/cases/${encodeURIComponent(c.case)}/attempts/${encodeURIComponent(c.attempt)}/plot.svg?${campaignQuery()}`;
+  }
+  for(const id of FORM_FIELDS){const el=document.getElementById("form_"+id);el.value=r[id]??el.value;}
+  document.getElementById("form_presentation_candidate").checked=!!r.presentation_candidate;
+  document.getElementById("review").onsubmit=(event)=>saveReview(event,Number(c.case),Number(c.attempt));
+  const replayButton=document.getElementById("start-replay-button");
+  replayButton.onclick=()=>startReplay(
+    Number(replayButton.dataset.case),
+    Number(replayButton.dataset.attempt),
+    replayButton.dataset.bundle
+  );
+  refreshJobs();
+ }catch(error){
+  if(request===detailRequest&&selectedCampaign===campaignId()) document.getElementById("detail").textContent=error.message||"Could not load case";
+ }
 }
 async function saveReview(event,caseId,attempt){
  event.preventDefault();
- const body={};
- for(const id of ["review_status","failure_category","root_cause_category","confidence","reproducibility","evidence_summary"]) body[id]=document.getElementById(id).value;
- body.presentation_candidate=document.getElementById("presentation_candidate").checked;
- body.campaign=campaignId();
- const response=await fetch(`/api/cases/${caseId}/attempts/${attempt}/review`,{method:"POST",headers:{'Content-Type':'application/json'},body:JSON.stringify(body)});
- const data=await response.json();alert(data.error||"Review saved");
- loadCandidates();
+ const status=document.getElementById("review-status");
+ setStatus(status,"Saving...",false);
+ const body={campaign:campaignId()};
+ for(const id of FORM_FIELDS) body[id]=document.getElementById("form_"+id).value;
+ body.presentation_candidate=document.getElementById("form_presentation_candidate").checked;
+ try{
+  const response=await fetch(`/api/cases/${encodeURIComponent(caseId)}/attempts/${encodeURIComponent(attempt)}/review`,{method:"POST",headers:{'Content-Type':'application/json'},body:JSON.stringify(body)});
+  const data=await response.json().catch(()=>({}));
+  if(!response.ok||data.error){setStatus(status,data.error||`Could not save review (${response.status})`,true);return;}
+  setStatus(status,"Review saved",false);
+  loadSummary();
+  loadCandidates();
+ }catch(error){
+  setStatus(status,error.message||"Could not save review",true);
+ }
 }
 async function startReplay(caseId,attempt,bundle){
- const jobs=document.getElementById("jobs");
- if(jobs) jobs.innerHTML="<div><b>Starting replay...</b></div>";
+ const status=document.getElementById("replay-status");
+ setStatus(status,"Starting replay...",false);
  const body={campaign:campaignId(),case:caseId,attempt,bundle,repeats:+document.getElementById("repeats").value,video:document.getElementById("video").checked};
  try{
   const response=await fetch("/api/replays",{method:"POST",headers:{'Content-Type':'application/json'},body:JSON.stringify(body)});
-  const data=await response.json();
+  const data=await response.json().catch(()=>({}));
   if(!response.ok){
-   if(jobs) jobs.innerHTML=`<div><b>Replay request failed:</b> ${escapeHtml(data.error||"Unknown error")}</div>`;
-   alert(data.error||"Replay could not be started");
+   setStatus(status,data.error||"Replay could not be started",true);
    return;
   }
-  if(jobs){
-   jobs.innerHTML=`<div><b>Replay ${escapeHtml(data.job.id)}</b>: ${escapeHtml(data.job.state)}</div>`;
-  }
+  const job=data.job||{};
+  setStatus(status,`Replay ${job.id||""} ${job.state||"started"}`.trim(),false);
   await refreshJobs();
  }catch(error){
-  if(jobs) jobs.innerHTML=`<div><b>Replay request failed:</b> ${escapeHtml(error.message||String(error))}</div>`;
-  alert(error.message||"Replay could not be started");
+  setStatus(status,error.message||"Replay could not be started",true);
+ }
+}
+async function cancelJob(jobId,button){
+ const status=document.getElementById("replay-status");
+ if(button) button.disabled=true;
+ setStatus(status,`Cancelling replay ${jobId}...`,false);
+ try{
+  const response=await fetch(`/api/jobs/${encodeURIComponent(jobId)}/cancel`,{method:"POST",headers:{'Content-Type':'application/json'},body:JSON.stringify({campaign:campaignId()})});
+  const data=await response.json().catch(()=>({}));
+  if(!response.ok){
+   setStatus(status,data.error||`Could not cancel replay (${response.status})`,true);
+   if(button) button.disabled=false;
+   return;
+  }
+  const job=data.job||{};
+  setStatus(status,`Replay ${job.id||jobId} ${job.state||"cancelled"}`,false);
+  await refreshJobs();
+ }catch(error){
+  setStatus(status,error.message||"Could not cancel replay",true);
+  if(button) button.disabled=false;
  }
 }
 async function refreshJobs(){
  const el=document.getElementById("jobs");if(!el)return;
  if(activeCase===null||activeAttempt===null)return;
- const selectedCampaign=campaignId(), caseId=activeCase, attempt=activeAttempt;
+ const selectedCampaign=campaignId(), caseId=activeCase, attempt=activeAttempt, originalStatus=activeStatus;
  try{
   const response=await fetch(`/api/jobs?${campaignQuery()}&case=${caseId}&attempt=${attempt}`);
-  const data=await response.json();
+  const data=await response.json().catch(()=>({}));
   if(selectedCampaign!==campaignId()||caseId!==activeCase||attempt!==activeAttempt)return;
-  el.innerHTML=data.jobs.map(j=>`<div><b>Replay ${j.id}</b>: ${escapeHtml(j.state)} ${j.error?"- "+escapeHtml(j.error):""}<br>${j.results.map(x=>`${x.repeat}: ${escapeHtml(x.status)} <a href="/artifact?${campaignQuery()}&path=${encodeURIComponent(x.bundle+"/result.json")}" target="_blank">result</a> ${j.video?`<a href="/artifact?${campaignQuery()}&path=${encodeURIComponent(x.bundle+"/video.json")}" target="_blank">video status</a> <a href="/artifact?${campaignQuery()}&path=${encodeURIComponent(x.bundle+"/episode.mp4")}" target="_blank">video</a>`:""}`).join("<br>")}</div>`).join("")||"No replay jobs";
+  if(!response.ok) throw new Error(data.error||`Could not load replay jobs (${response.status})`);
+  const jobs=Array.isArray(data.jobs)?data.jobs:[];
+  el.innerHTML=jobs.map(j=>{
+   const canCancel=j.state==="queued"||j.state==="running";
+   const cancelBtn=canCancel?`<button type="button" class="cancel-job" data-job-id="${escapeHtml(j.id)}">Cancel</button>`:"";
+   const results=(Array.isArray(j.results)?j.results:[]).map(x=>{
+    const match=originalStatus==null?"":(x.status===originalStatus?" (matches original)":` (differs from original: ${escapeHtml(originalStatus)})`);
+    return `${escapeHtml(x.repeat)}: ${escapeHtml(x.status)}${match} <a href="/artifact?${campaignQuery()}&path=${encodeURIComponent(x.bundle+"/result.json")}" target="_blank">result</a>${j.video?` <a href="/artifact?${campaignQuery()}&path=${encodeURIComponent(x.bundle+"/video.json")}" target="_blank">video status</a> <a href="/artifact?${campaignQuery()}&path=${encodeURIComponent(x.bundle+"/episode.mp4")}" target="_blank">video</a>`:""}`;
+   }).join("<br>");
+   return `<div class="job"><b>Replay ${escapeHtml(j.id)}</b>: ${escapeHtml(j.state)}${j.error?" - "+escapeHtml(j.error):""}${cancelBtn}${results?"<br>"+results:""}</div>`;
+  }).join("")||"No replay jobs";
+  el.querySelectorAll(".cancel-job").forEach(btn=>btn.onclick=()=>cancelJob(btn.dataset.jobId,btn));
  }catch(error){
   el.innerHTML=`<div><b>Could not load replay jobs:</b> ${escapeHtml(error.message||String(error))}</div>`;
  }
 }
-["layout","strategy","status","review_status","failure_category","confidence","reproducibility"].forEach(id=>document.getElementById(id).onchange=loadCandidates);
+["layout","strategy","status","review_status","failure_category","confidence","reproducibility","suspect_filter"].forEach(id=>document.getElementById(id).onchange=loadCandidates);
 document.getElementById("sort_by").onchange=loadCandidates;
 document.getElementById("sort_order").onchange=loadCandidates;
-document.getElementById("campaign").onchange=()=>{activeCase=null;activeAttempt=null;detailRequest++;document.getElementById("detail").innerHTML="<h2>Select a candidate</h2>";loadCandidates();};
+document.getElementById("campaign").onchange=()=>{activeCase=null;activeAttempt=null;activeStatus=null;detailRequest++;document.getElementById("detail").innerHTML="<h2>Select a candidate</h2>";loadSummary();loadCandidates();};
 loadCampaigns();setInterval(refreshJobs,2000);
 </script>
 </html>"""

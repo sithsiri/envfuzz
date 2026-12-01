@@ -56,12 +56,40 @@ def test_campaign_resume_keeps_completed_cases_and_retries_infrastructure(tmp_pa
         return result
 
     monkeypatch.setattr("envfuzz.campaign.run_gazebo", simulate)
-    assert not run_campaign(config, cases, output)
-    assert run_campaign(*prepare_campaign(manifest, output), output)
+    # The watchdog on the second case is retried within the same run.
+    assert run_campaign(config, cases, output)
     assert calls == ["attempt-000001", "attempt-000001", "attempt-000002"]
+    # Resuming a finished campaign keeps completed cases and simulates nothing.
+    assert run_campaign(*prepare_campaign(manifest, output), output)
+    assert len(calls) == 3
     with (output / "results.csv").open(encoding="utf-8") as handle:
         rows = list(csv.DictReader(handle))
     assert [row["status"] for row in rows] == ["completed", "completed"]
+
+
+def test_campaign_pauses_when_infrastructure_retries_are_exhausted(tmp_path, monkeypatch):
+    manifest = tmp_path / "campaign.yaml"
+    manifest.write_text(
+        "layouts: [corridor]\nmethods: [uniform]\nseeds: [3]\nepisodes_per_cell: 2\n",
+        encoding="utf-8",
+    )
+    output = tmp_path / "runs"
+    config, cases = prepare_campaign(manifest, output)
+    calls = []
+
+    def simulate(scenario, bundle: Path, timeout, watchdog):
+        calls.append(bundle.parent.name + "/" + bundle.name)
+        bundle.mkdir(parents=True)
+        result = EpisodeResult(status="watchdog", classification="infrastructure")
+        (bundle / "result.json").write_text(result.model_dump_json(), encoding="utf-8")
+        return result
+
+    monkeypatch.setattr("envfuzz.campaign.run_gazebo", simulate)
+    assert not run_campaign(config, cases, output, retries=1)
+    assert calls == ["case-000001/attempt-000001", "case-000001/attempt-000002"]
+    # Resuming with the same budget does not simulate the exhausted case again.
+    assert not run_campaign(*prepare_campaign(manifest, output), output, retries=1)
+    assert len(calls) == 2
 
 
 def test_durable_claims_recover_expired_work_and_choose_one_authoritative_result(tmp_path, monkeypatch):

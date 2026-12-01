@@ -227,7 +227,8 @@ def fake_campaign(monkeypatch):
     calls = {"sequential": [], "parallel": [], "worker": []}
     monkeypatch.setattr(cli, "prepare_campaign", lambda path, output: ("config", ["case-a", "case-b"]))
     monkeypatch.setattr(cli, "join_campaign", lambda path, output: ("config", ["case-a", "case-b"]))
-    monkeypatch.setattr(cli, "run_campaign", lambda *args: calls["sequential"].append(args) or True)
+    monkeypatch.setattr(cli, "run_campaign",
+                        lambda *args, **kwargs: calls["sequential"].append((args, kwargs)) or True)
     monkeypatch.setattr(cli, "run_parallel_campaign", lambda *args: calls["parallel"].append(args) or True)
     monkeypatch.setattr(cli, "run_durable_worker",
                         lambda *args, **kwargs: calls["worker"].append((args, kwargs)) or 5)
@@ -251,7 +252,16 @@ def test_campaign_runs_sequentially_without_workers(tmp_path, manifest, fake_cam
 
     assert result.exit_code == 0
     assert result.output.endswith(f"{output / 'results.csv'}\n")
-    assert fake_campaign["sequential"] == [("config", ["case-a", "case-b"], output)]
+    assert fake_campaign["sequential"] == [(("config", ["case-a", "case-b"], output), {"retries": 2})]
+
+
+def test_campaign_passes_retries_to_sequential_run(tmp_path, manifest, fake_campaign):
+    output = tmp_path / "runs"
+
+    result = _invoke("campaign", manifest, "--output", output, "--retries", "0")
+
+    assert result.exit_code == 0
+    assert fake_campaign["sequential"] == [(("config", ["case-a", "case-b"], output), {"retries": 0})]
 
 
 def test_campaign_runs_in_parallel_with_worker_limits(tmp_path, manifest, fake_campaign):
@@ -267,7 +277,7 @@ def test_campaign_runs_in_parallel_with_worker_limits(tmp_path, manifest, fake_c
 
 
 def test_campaign_pauses_with_nonzero_exit_when_incomplete(tmp_path, manifest, fake_campaign, monkeypatch):
-    monkeypatch.setattr(cli, "run_campaign", lambda *args: False)
+    monkeypatch.setattr(cli, "run_campaign", lambda *args, **kwargs: False)
 
     result = _invoke("campaign", manifest, "--output", tmp_path / "runs")
 

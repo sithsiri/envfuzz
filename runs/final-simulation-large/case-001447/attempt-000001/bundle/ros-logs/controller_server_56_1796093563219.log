@@ -1,0 +1,78 @@
+[INFO] [1796093563.321674673] [controller_server]: 
+	controller_server lifecycle node launched. 
+	Waiting on external lifecycle transitions to activate
+	See https://design.ros2.org/articles/node_lifecycle.html for more information.
+[INFO] [1796093563.325709791] [controller_server]: Creating controller server
+[INFO] [1796093563.519082352] [local_costmap.local_costmap]: 
+	local_costmap lifecycle node launched. 
+	Waiting on external lifecycle transitions to activate
+	See https://design.ros2.org/articles/node_lifecycle.html for more information.
+[INFO] [1796093563.520740699] [local_costmap.local_costmap]: Creating Costmap
+[INFO] [1796093564.544967949] [controller_server]: Configuring controller interface
+[INFO] [1796093564.544983655] [controller_server]: getting progress checker plugins..
+[INFO] [1796093564.545116283] [controller_server]: getting goal checker plugins..
+[INFO] [1796093564.545170428] [controller_server]: Controller frequency set to 20.0000Hz
+[INFO] [1796093564.545192801] [local_costmap.local_costmap]: Configuring
+[INFO] [1796093564.548799572] [local_costmap.local_costmap]: Using plugin "voxel_layer"
+[INFO] [1796093564.551656287] [local_costmap.local_costmap]: Subscribed to Topics: scan
+[INFO] [1796093564.559910375] [local_costmap.local_costmap]: Initialized plugin "voxel_layer"
+[INFO] [1796093564.559929785] [local_costmap.local_costmap]: Using plugin "inflation_layer"
+[INFO] [1796093564.560196040] [local_costmap.local_costmap]: Initialized plugin "inflation_layer"
+[INFO] [1796093564.568639015] [controller_server]: Created progress_checker : progress_checker of type nav2_controller::SimpleProgressChecker
+[INFO] [1796093564.569035832] [controller_server]: Controller Server has progress_checker  progress checkers available.
+[INFO] [1796093564.569447910] [controller_server]: Created goal checker : general_goal_checker of type nav2_controller::SimpleGoalChecker
+[INFO] [1796093564.569618646] [controller_server]: Controller Server has general_goal_checker  goal checkers available.
+[INFO] [1796093564.570518179] [controller_server]: Created controller : FollowPath of type nav2_mppi_controller::MPPIController
+[INFO] [1796093564.571685782] [controller_server]: Controller period is equal to model dt. Control sequence shifting is ON
+[INFO] [1796093564.572777128] [controller_server]: ConstraintCritic instantiated with 1 power and 4.000000 weight.
+[INFO] [1796093564.572797592] [controller_server]: Critic loaded : mppi::critics::ConstraintCritic
+[INFO] [1796093564.573120469] [controller_server]: InflationCostCritic instantiated with 1 power and 300.000000 / 0.015000 weights. Critic will collision check based on circular cost.
+[INFO] [1796093564.573132898] [controller_server]: Critic loaded : mppi::critics::CostCritic
+[INFO] [1796093564.573247458] [controller_server]: GoalCritic instantiated with 1 power and 5.000000 weight.
+[INFO] [1796093564.573252232] [controller_server]: Critic loaded : mppi::critics::GoalCritic
+[INFO] [1796093564.573431147] [controller_server]: GoalAngleCritic instantiated with 1 power, 3.000000 weight, 0.500000 angular threshold and symmetric_yaw_tolerance disabled
+[INFO] [1796093564.573437740] [controller_server]: Critic loaded : mppi::critics::GoalAngleCritic
+[INFO] [1796093564.573641612] [controller_server]: ReferenceTrajectoryCritic instantiated with 1 power and 14.000000 weight
+[INFO] [1796093564.573647274] [controller_server]: Critic loaded : mppi::critics::PathAlignCritic
+[INFO] [1796093564.573771041] [controller_server]: Critic loaded : mppi::critics::PathFollowCritic
+[INFO] [1796093564.573965918] [controller_server]: PathAngleCritic instantiated with 1 power and 2.000000 weight. Mode set to: Forward Preference
+[INFO] [1796093564.573972472] [controller_server]: Critic loaded : mppi::critics::PathAngleCritic
+[INFO] [1796093564.574084511] [controller_server]: PreferForwardCritic instantiated with 1 power and 5.000000 weight.
+[INFO] [1796093564.574089136] [controller_server]: Critic loaded : mppi::critics::PreferForwardCritic
+[INFO] [1796093564.575503223] [controller_server]: Optimizer reset
+[INFO] [1796093564.577948071] [MPPIController]: Configured MPPI Controller: FollowPath
+[INFO] [1796093564.577996070] [controller_server]: Controller Server has FollowPath  controllers available.
+[INFO] [1796093564.938811507] [controller_server]: Activating
+[INFO] [1796093564.938831216] [local_costmap.local_costmap]: Activating
+[INFO] [1796093564.938834763] [local_costmap.local_costmap]: Checking transform
+[INFO] [1796093564.938856744] [local_costmap.local_costmap]: Timed out waiting for transform from base_link to odom to become available, tf error: Invalid frame ID "odom" passed to canTransform argument target_frame - frame does not exist
+[INFO] [1796093565.438913536] [local_costmap.local_costmap]: Timed out waiting for transform from base_link to odom to become available, tf error: Invalid frame ID "odom" passed to canTransform argument target_frame - frame does not exist
+[INFO] [1796093565.938924331] [local_costmap.local_costmap]: Timed out waiting for transform from base_link to odom to become available, tf error: Invalid frame ID "odom" passed to canTransform argument target_frame - frame does not exist
+[INFO] [1796093566.438993611] [local_costmap.local_costmap]: start
+[WARN] [1796093566.689653918] [controller_server]: Parameter controller_server.verbose not found
+[INFO] [1796093566.691165407] [controller_server]: Optimizer reset
+[INFO] [1796093566.691259312] [MPPIController]: Activated MPPI Controller: FollowPath
+[INFO] [1796093566.691270773] [controller_server]: Creating bond (controller_server) to lifecycle manager.
+[INFO] [1796093568.846420116] [controller_server]: Received a goal, begin computing control effort.
+[WARN] [1796093568.846452416] [controller_server]: No goal checker was specified in parameter 'current_goal_checker'. Server will use only plugin loaded general_goal_checker . This warning will appear once.
+[WARN] [1796093568.846459837] [controller_server]: No progress checker was specified in parameter 'current_progress_checker'. Server will use only plugin loaded progress_checker . This warning will appear once.
+[INFO] [1796093569.896555088] [controller_server]: Passing new path to controller.
+[INFO] [1796093570.946554811] [controller_server]: Passing new path to controller.
+[INFO] [1796093571.946548137] [controller_server]: Passing new path to controller.
+[INFO] [1796093572.996554251] [controller_server]: Passing new path to controller.
+[INFO] [1796093573.996552218] [controller_server]: Passing new path to controller.
+[INFO] [1796093575.046555051] [controller_server]: Passing new path to controller.
+[INFO] [1796093576.046555334] [controller_server]: Passing new path to controller.
+[INFO] [1796093577.096554486] [controller_server]: Passing new path to controller.
+[INFO] [1796093577.746586518] [controller_server]: Reached the goal!
+[INFO] [1796093577.747692544] [controller_server]: Optimizer reset
+[INFO] [1796093577.848537521] [rclcpp]: signal_handler(SIGINT/SIGTERM)
+[INFO] [1796093577.848564057] [controller_server]: Running Nav2 LifecycleNode rcl preshutdown (controller_server)
+[INFO] [1796093577.848586572] [controller_server]: Deactivating
+[INFO] [1796093577.848598813] [MPPIController]: Deactivated MPPI Controller: FollowPath
+[INFO] [1796093577.848604384] [local_costmap.local_costmap]: Deactivating
+[INFO] [1796093578.039311354] [controller_server]: Destroying bond (controller_server) to lifecycle manager.
+[INFO] [1796093578.049523568] [controller_server]: Cleaning up
+[INFO] [1796093578.115837927] [MPPIController]: Cleaned up MPPI Controller: FollowPath
+[INFO] [1796093578.116019415] [local_costmap.local_costmap]: Cleaning up
+[INFO] [1796093578.120360173] [controller_server]: Destroying bond (controller_server) to lifecycle manager.

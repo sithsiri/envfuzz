@@ -110,6 +110,12 @@ flowchart LR
 The episode deadline is based on **simulation time**. Wall-clock time is used
 only by the runner/watchdog to detect startup or infrastructure stalls.
 
+Optional oracle detector plugins registered under `envfuzz.detectors` run during
+baseline scoring when enabled in `oracle.yaml`. Adding
+`extensions: [near_collision]` enables the static-obstacle clearance detector,
+which flags ground-truth clearance drops below the baseline threshold
+`near_collision_m` (default `0.05` m) as tier `T4` events.
+
 For online SLAM backends, the mission node keeps SLAM's raw `/map` and publishes
 a navigation map on `/envfuzz/navigation_map`. It sizes that map to the
 scenario-world bounds transformed through the same startup alignment used for

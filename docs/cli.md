@@ -40,6 +40,18 @@
 - `envfuzz campaign-reconcile DIR` writes the authoritative `results.csv` and
   the `claims.json` attempt audit. It returns exit code 2 until every case has
   an authoritative result. See [Multi-host campaigns](multi-host.md).
+- `envfuzz campaign-score CAMPAIGN [--oracle PATH] [--workers N] [--image IMAGE] [--worker-cpus N] [--worker-memory SIZE]`
+  scores each case's latest behavior attempt against a per-case obstacle-free
+  clean twin (same world, start, goals, and restricted zones, without objects,
+  events, actors, floor drops/patches, or surface friction). Twins run under
+  `CAMPAIGN/twins/case-NNNNNN/bundle` (reused if `result.json` already exists),
+  and each completed twin's calibrated `baseline.json` is saved next to it at
+  `CAMPAIGN/twins/case-NNNNNN/baseline.json`. Each case's `result.json` is
+  rescored in place (left untouched if its twin did not complete) and
+  `results.sqlite3` is refreshed; durable campaigns (`claims.sqlite3`) are
+  refused. Pass `--oracle examples/oracle.yaml` (e.g. with
+  `extensions: [near_collision]`) to configure oracle settings and extension
+  detectors.
 - `envfuzz fuzz --budget N --seed S --baseline FILE` runs and scores seeded
   scenarios. Use `--scenario FILE` to retain the same starting layout used in
   calibration or `--smoke` to exercise candidate generation without Gazebo.

@@ -21,6 +21,7 @@ from .campaign import (
     run_durable_worker, run_parallel_campaign,
 )
 from .campaign_index import render_campaign_report
+from .campaign_score import score_campaign
 from .claims import ClaimStore, validate_worker_id
 from .classroom import check_submission, evaluate_submission, write_scoreboard
 from .materials import reference_rays
@@ -602,6 +603,30 @@ def campaign_reconcile_command(output: Path = typer.Argument(..., exists=True, f
                f"{output / 'claims.json'}")
     if not complete:
         raise typer.Exit(code=2)
+
+
+@app.command("campaign-score")
+def campaign_score_command(
+    campaign: Path = typer.Argument(..., exists=True, file_okay=False),
+    oracle_file: Optional[Path] = typer.Option(None, "--oracle", exists=True, dir_okay=False),
+    workers: int = typer.Option(3, min=1),
+    image: str = typer.Option("envfuzz:jazzy"),
+    worker_cpus: float = typer.Option(2.0, min=0.1),
+    worker_memory: str = typer.Option("1536m"),
+) -> None:
+    """Score campaign runs against per-case obstacle-free baseline twins."""
+    try:
+        rows = score_campaign(
+            campaign, WorkerLimits(image, worker_cpus, worker_memory), workers, oracle_file,
+        )
+    except (OSError, ValueError) as error:
+        raise typer.BadParameter(str(error)) from error
+    for row in rows:
+        score = "-" if row["score"] is None else row["score"]
+        tiers = ",".join(row["tiers_hit"]) or "-"
+        typer.echo(f"case {row['case']}: {row['status']} twin={row['twin_status']} score={score} tiers={tiers}")
+    scored = sum(1 for row in rows if row["scored"])
+    typer.echo(f"{scored} of {len(rows)} cases scored")
 
 
 @app.command("fuzz")

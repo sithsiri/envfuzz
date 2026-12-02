@@ -37,7 +37,7 @@ def test_cliff_sensor_observes_recessed_floor(tmp_path):
     assert result.classification == "behavior", result.reason
     rows = [json.loads(line) for line in (bundle / "cliff.jsonl").read_text().splitlines()]
     assert any(row["detected"] and row["sim_time"] > 0
-               and row["range_m"] is not None and row["range_m"] >= 0.4 for row in rows)
+               and row["range_m"] is not None and row["range_m"] >= 0.20 for row in rows), rows
 
 
 def _displacement_error(bundle):

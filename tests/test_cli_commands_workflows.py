@@ -19,7 +19,8 @@ runner = CliRunner()
 
 def _plain(result) -> str:
     """Collapse typer's boxed error panel into a single line of text."""
-    return " ".join(re.sub(r"[│╭╮╰╯─]", " ", result.output).split())
+    without_ansi = re.sub(r"\x1b\[[0-?]*[ -/]*[@-~]", "", result.output)
+    return " ".join(re.sub(r"[│╭╮╰╯─]", " ", without_ansi).split())
 
 
 def _invoke(*args):

@@ -80,6 +80,12 @@ def _scan_hits(scans, trace, x, y):
 @pytest.mark.skipif(os.environ.get("ENVFUZZ_GAZEBO_TEST") != "1", reason="requires ROS 2 and Gazebo")
 def test_scripted_actor_replays_and_appears_in_lidar(tmp_path):
     scenario = load_scenario(EXAMPLE)
+    # Wait until after Nav2 startup before moving the actor. Gazebo publishes scans
+    # from time zero, but pose telemetry only starts when the mission becomes ready.
+    actor_start = 8.0
+    actor_end = 9.0
+    scenario.actors[0].keyframes[0].at = actor_start
+    scenario.actors[0].keyframes[1].at = actor_end
     applied_times = []
     for trial in ("first", "replay"):
         bundle = tmp_path / trial
@@ -92,7 +98,7 @@ def test_scripted_actor_replays_and_appears_in_lidar(tmp_path):
             ])
             assert replay.exit_code == 0, replay.output or replay.exception
         records = json.loads((bundle / "events-applied.json").read_text())
-        assert len(records) == 40
+        assert len(records) == len(timeline_moves(scenario))
         assert records[-1]["pose"] == {"x": 2, "y": 2.5, "yaw": 0}
         requested = [row["requested_sim_time"] for row in records]
         applied = [row["applied_sim_time"] for row in records]
@@ -100,6 +106,11 @@ def test_scripted_actor_replays_and_appears_in_lidar(tmp_path):
         applied_times.append(applied)
         scans = [json.loads(line) for line in (bundle / "scans.jsonl").read_text().splitlines()]
         trace, _ = read_trace(bundle / "telemetry.jsonl")
-        assert _scan_hits([scan for scan in scans if scan["sim_time"] < 3], trace, 2, 1.5)
-        assert _scan_hits([scan for scan in scans if scan["sim_time"] > 4], trace, 2, 2.5)
+        trace_start, trace_end = trace[0].sim_time, trace[-1].sim_time
+        assert _scan_hits([
+            scan for scan in scans if trace_start <= scan["sim_time"] < actor_start
+        ], trace, 2, 1.5)
+        assert _scan_hits([
+            scan for scan in scans if actor_end < scan["sim_time"] <= trace_end
+        ], trace, 2, 2.5)
     assert applied_times[0] == pytest.approx(applied_times[1], abs=0.001)

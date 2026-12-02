@@ -8,6 +8,7 @@ from pathlib import Path
 
 import matplotlib.pyplot as plt
 import numpy as np
+from matplotlib.ticker import FormatStrFormatter
 
 ROOT = Path(__file__).resolve().parents[1]
 OUT = Path(__file__).resolve().parent
@@ -211,8 +212,12 @@ for distance_bin in ("0", "1", "2"):
 ax.set_title("Mission time rises with clutter within route-distance groups", loc="left", pad=15, weight="bold")
 ax.text(0, 1.015, "Completed episodes only; points are individual runs, lines connect group means", transform=ax.transAxes, color="#667085", fontsize=10)
 ax.set_xlabel("Clutter objects")
-ax.set_ylabel("Mission completion time (s)")
+ax.set_ylabel("Mission completion time (s; log scale)")
 ax.set_xticks([2, 4, 6])
+ax.set_yscale("log")
+ax.set_ylim(4.5, 40)
+ax.set_yticks([5, 7, 10, 15, 20, 30, 40])
+ax.yaxis.set_major_formatter(FormatStrFormatter("%.0f"))
 ax.grid(axis="y", zorder=0)
 ax.spines[["top", "right"]].set_visible(False)
 ax.legend(frameon=False, ncol=3, loc="upper left")
@@ -239,12 +244,19 @@ ratio_groups = {clutter: [number(r, "mission_wall_duration_s")
                 for clutter in (2, 4, 6)}
 ratio_summary = []
 boot_rng = np.random.default_rng(2026)
-fig, ax = plt.subplots(figsize=(10, 6), constrained_layout=True)
+fig, ax = plt.subplots(figsize=(9, 5.2))
+fig.suptitle("4 m missions took longer than the empty-room reference", x=0.14, y=0.975,
+             ha="left", fontsize=15, weight="bold")
+fig.text(0.14, 0.91,
+         "4 m route only; ratio = mission time ÷ 9.03 s mean of 5 empty controls.\n"
+         "Controls used AMCL; campaign used SLAM Toolbox. Whiskers: bootstrap 95% intervals.",
+         color="#667085", fontsize=8.5, va="top")
+fig.subplots_adjust(left=0.16, right=0.98, bottom=0.16, top=0.80)
 for index, clutter in enumerate((2, 4, 6)):
     raw_values = np.asarray(ratio_groups[clutter], dtype=float)
     values = raw_values / control_mean
     jitter = rng.uniform(-0.16, 0.16, len(values))
-    ax.scatter(np.full(len(values), index) + jitter, values, s=14, alpha=0.13,
+    ax.scatter(np.full(len(values), index) + jitter, values, s=9, alpha=0.12,
                color="#277DA1", linewidths=0, zorder=2)
     mean_ratio = float(np.mean(values))
     boot = np.empty(3000)
@@ -254,10 +266,10 @@ for index, clutter in enumerate((2, 4, 6)):
         boot[b] = float(np.mean(sampled_values)) / float(np.mean(sampled_control))
     low, high = np.percentile(boot, [2.5, 97.5])
     ax.errorbar(index, mean_ratio, yerr=[[mean_ratio - low], [high - mean_ratio]],
-                fmt="D", ms=8, color="#F8961E", ecolor="#344054", capsize=5,
+                fmt="D", ms=7, color="#F8961E", ecolor="#344054", capsize=4,
                 lw=1.4, zorder=5)
     ax.annotate(f"{mean_ratio:.2f}×  (n={len(values)})", (index, mean_ratio),
-                xytext=(0, 12), textcoords="offset points", ha="center", fontsize=10,
+                xytext=(0, 10), textcoords="offset points", ha="center", fontsize=9,
                 color="#344054")
     ratio_summary.append({"clutter_objects": clutter, "n_completed_4m": len(values),
                           "mean_time_ratio": mean_ratio, "bootstrap_95_low": float(low),
@@ -266,11 +278,13 @@ for index, clutter in enumerate((2, 4, 6)):
 ax.axhline(1.0, color="#667085", lw=1.2, linestyle=(0, (4, 3)), zorder=1)
 ax.text(0.02, 0.97, "Empty-room reference = 1.00×", transform=ax.transAxes,
         ha="left", va="top", color="#667085", fontsize=10)
-ax.set_title("4 m missions took longer than the empty-room reference", loc="left", pad=15, weight="bold")
-ax.text(0, 1.015, "4 m route only; ratio = mission time ÷ 9.03 s mean of 5 empty controls. Controls used AMCL; campaign used SLAM Toolbox. Whiskers: bootstrap 95% intervals.", transform=ax.transAxes, color="#667085", fontsize=9)
 ax.set_xlabel("Clutter objects in the generated scenario")
-ax.set_ylabel("Completion-time ratio (× empty-room reference)")
+ax.set_ylabel("Completion-time ratio (× empty-room reference; log scale)")
 ax.set_xticks(range(3), ["2", "4", "6"])
+ax.set_yscale("log")
+ax.set_ylim(0.95, 2.85)
+ax.set_yticks([1.0, 1.1, 1.25, 1.5, 2.0, 2.5])
+ax.yaxis.set_major_formatter(FormatStrFormatter("%.2f"))
 ax.grid(axis="y", zorder=0)
 ax.spines[["top", "right"]].set_visible(False)
 fig.savefig(OUT / "completion-time-ratio-by-clutter.png", dpi=300, bbox_inches="tight")
@@ -355,8 +369,8 @@ lines = [
     "- `completion-by-room-method.png`: completion proportions by layout and sampler with 95% Wilson intervals; labels are completed / total.",
     "- `completion-by-clutter-count.png`: completion proportions across generated clutter counts.",
     "- `behavior-metrics-by-room.png`: position RMSE and episode wall time distributions among completed cases.",
-    "- `completion-time-scatter.png`: individual mission times by clutter count, colored by route-distance group.",
-    "- `completion-time-ratio-by-clutter.png`: 4 m mission times divided by the mean empty-room control time; this is a reference ratio, not a matched causal estimate.",
+    "- `completion-time-scatter.png`: individual mission times by clutter count, colored by route-distance group; log y-axis.",
+    "- `completion-time-ratio-by-clutter.png`: 4 m mission times divided by the mean empty-room control time; log y-axis. This is a reference ratio, not a matched causal estimate.",
     "- Matching PDF files are vector exports for slide editing. `summary.csv` contains the underlying grouped statistics.",
 ]
 (OUT / "analysis.md").write_text("\n".join(lines) + "\n", encoding="utf-8")

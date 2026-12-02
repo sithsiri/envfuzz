@@ -1,0 +1,337 @@
+<?xml version="1.0" ?>
+<sdf version="1.9">
+  <world name="envfuzz">
+    <gravity>0 0 -9.81</gravity>
+    <plugin filename="gz-sim-physics-system" name="gz::sim::systems::Physics" />
+    <plugin filename="gz-sim-user-commands-system" name="gz::sim::systems::UserCommands" />
+    <plugin filename="gz-sim-sensors-system" name="gz::sim::systems::Sensors">
+      <render_engine>ogre2</render_engine>
+    </plugin>
+    <plugin filename="gz-sim-imu-system" name="gz::sim::systems::Imu" />
+    <plugin filename="gz-sim-scene-broadcaster-system" name="gz::sim::systems::SceneBroadcaster" />
+    <light name="envfuzz_review_sun" type="directional">
+      <cast_shadows>true</cast_shadows>
+      <pose>0 0 10 0 0 0</pose>
+      <diffuse>0.75 0.75 0.75 1</diffuse>
+      <specular>0 0 0 1</specular>
+      <direction>0.2 -0.3 -0.9</direction>
+    </light>
+    <model name="floor">
+      <static>true</static>
+      <pose>0.0 0.0 -0.05 0 0 0</pose>
+      <link name="link">
+        <collision name="collision">
+          <geometry>
+            <box>
+              <size>10.2 3.7 0.1</size>
+            </box>
+          </geometry>
+        </collision>
+        <visual name="visual">
+          <material>
+            <ambient>0.48 0.50 0.52 1</ambient>
+            <diffuse>0.48 0.50 0.52 1</diffuse>
+            <specular>0.05 0.05 0.05 1</specular>
+          </material>
+          <geometry>
+            <box>
+              <size>10.2 3.7 0.1</size>
+            </box>
+          </geometry>
+        </visual>
+      </link>
+    </model>
+    <model name="wall_west">
+      <static>true</static>
+      <pose>-5.05 0.0 1.25 0 0 0</pose>
+      <link name="link">
+        <collision name="collision">
+          <geometry>
+            <box>
+              <size>0.1 3.5 2.5</size>
+            </box>
+          </geometry>
+        </collision>
+        <visual name="visual">
+          <material>
+            <ambient>0.68 0.68 0.68 1</ambient>
+            <diffuse>0.68 0.68 0.68 1</diffuse>
+            <specular>0.05 0.05 0.05 1</specular>
+          </material>
+          <geometry>
+            <box>
+              <size>0.1 3.5 2.5</size>
+            </box>
+          </geometry>
+        </visual>
+      </link>
+    </model>
+    <model name="wall_east">
+      <static>true</static>
+      <pose>5.05 0.0 1.25 0 0 0</pose>
+      <link name="link">
+        <collision name="collision">
+          <geometry>
+            <box>
+              <size>0.1 3.5 2.5</size>
+            </box>
+          </geometry>
+        </collision>
+        <visual name="visual">
+          <material>
+            <ambient>0.68 0.68 0.68 1</ambient>
+            <diffuse>0.68 0.68 0.68 1</diffuse>
+            <specular>0.05 0.05 0.05 1</specular>
+          </material>
+          <geometry>
+            <box>
+              <size>0.1 3.5 2.5</size>
+            </box>
+          </geometry>
+        </visual>
+      </link>
+    </model>
+    <model name="wall_south">
+      <static>true</static>
+      <pose>0.0 -1.8 1.25 0 0 0</pose>
+      <link name="link">
+        <collision name="collision">
+          <geometry>
+            <box>
+              <size>10.2 0.1 2.5</size>
+            </box>
+          </geometry>
+        </collision>
+        <visual name="visual">
+          <material>
+            <ambient>0.68 0.68 0.68 1</ambient>
+            <diffuse>0.68 0.68 0.68 1</diffuse>
+            <specular>0.05 0.05 0.05 1</specular>
+          </material>
+          <geometry>
+            <box>
+              <size>10.2 0.1 2.5</size>
+            </box>
+          </geometry>
+        </visual>
+      </link>
+    </model>
+    <model name="wall_north">
+      <static>true</static>
+      <pose>0.0 1.8 1.25 0 0 0</pose>
+      <link name="link">
+        <collision name="collision">
+          <geometry>
+            <box>
+              <size>10.2 0.1 2.5</size>
+            </box>
+          </geometry>
+        </collision>
+        <visual name="visual">
+          <material>
+            <ambient>0.68 0.68 0.68 1</ambient>
+            <diffuse>0.68 0.68 0.68 1</diffuse>
+            <specular>0.05 0.05 0.05 1</specular>
+          </material>
+          <geometry>
+            <box>
+              <size>10.2 0.1 2.5</size>
+            </box>
+          </geometry>
+        </visual>
+      </link>
+    </model>
+    <model name="obstacle_clutter-1">
+      <static>true</static>
+      <pose>1.268656187218273 -0.9711195660103089 0.325 0 0 -0.4098820185134229</pose>
+      <link name="link">
+        <collision name="collision">
+          <geometry>
+            <box>
+              <size>0.4541756678481429 0.679217167384486 0.65</size>
+            </box>
+          </geometry>
+        </collision>
+        <visual name="visual">
+          <material>
+            <ambient>0.68 0.68 0.68 1</ambient>
+            <diffuse>0.68 0.68 0.68 1</diffuse>
+            <specular>0.05 0.05 0.05 1</specular>
+          </material>
+          <geometry>
+            <box>
+              <size>0.4541756678481429 0.679217167384486 0.65</size>
+            </box>
+          </geometry>
+        </visual>
+      </link>
+    </model>
+    <model name="obstacle_clutter-2">
+      <static>true</static>
+      <pose>3.3826764634037465 -0.5915273731222731 0.325 0 0 0.0036826569059806857</pose>
+      <link name="link">
+        <collision name="collision">
+          <geometry>
+            <box>
+              <size>0.3303933462385591 0.6606825277051691 0.65</size>
+            </box>
+          </geometry>
+        </collision>
+        <visual name="visual">
+          <material>
+            <ambient>0.68 0.68 0.68 1</ambient>
+            <diffuse>0.68 0.68 0.68 1</diffuse>
+            <specular>0.05 0.05 0.05 1</specular>
+          </material>
+          <geometry>
+            <box>
+              <size>0.3303933462385591 0.6606825277051691 0.65</size>
+            </box>
+          </geometry>
+        </visual>
+      </link>
+    </model>
+    <model name="obstacle_clutter-3">
+      <static>true</static>
+      <pose>-1.582595486957942 -1.2013081440354192 0.325 0 0 2.6961061210449335</pose>
+      <link name="link">
+        <collision name="collision">
+          <geometry>
+            <box>
+              <size>0.6454248450204328 0.6242494882125307 0.65</size>
+            </box>
+          </geometry>
+        </collision>
+        <visual name="visual">
+          <material>
+            <ambient>0.68 0.68 0.68 1</ambient>
+            <diffuse>0.68 0.68 0.68 1</diffuse>
+            <specular>0.05 0.05 0.05 1</specular>
+          </material>
+          <geometry>
+            <box>
+              <size>0.6454248450204328 0.6242494882125307 0.65</size>
+            </box>
+          </geometry>
+        </visual>
+      </link>
+    </model>
+    <model name="obstacle_clutter-4">
+      <static>true</static>
+      <pose>-0.12608583015047614 -1.076968703829041 0.325 0 0 1.637411695763424</pose>
+      <link name="link">
+        <collision name="collision">
+          <geometry>
+            <box>
+              <size>0.5946254931881445 0.30777615902489325 0.65</size>
+            </box>
+          </geometry>
+        </collision>
+        <visual name="visual">
+          <material>
+            <ambient>0.68 0.68 0.68 1</ambient>
+            <diffuse>0.68 0.68 0.68 1</diffuse>
+            <specular>0.05 0.05 0.05 1</specular>
+          </material>
+          <geometry>
+            <box>
+              <size>0.5946254931881445 0.30777615902489325 0.65</size>
+            </box>
+          </geometry>
+        </visual>
+      </link>
+    </model>
+    <model name="obstacle_clutter-5">
+      <static>true</static>
+      <pose>-0.22245859711141858 0.12450898373735964 0.325 0 0 -1.4761927370630623</pose>
+      <link name="link">
+        <collision name="collision">
+          <geometry>
+            <box>
+              <size>0.6425948684883658 0.4404120730903991 0.65</size>
+            </box>
+          </geometry>
+        </collision>
+        <visual name="visual">
+          <material>
+            <ambient>0.68 0.68 0.68 1</ambient>
+            <diffuse>0.68 0.68 0.68 1</diffuse>
+            <specular>0.05 0.05 0.05 1</specular>
+          </material>
+          <geometry>
+            <box>
+              <size>0.6425948684883658 0.4404120730903991 0.65</size>
+            </box>
+          </geometry>
+        </visual>
+      </link>
+    </model>
+    <model name="obstacle_clutter-6">
+      <static>true</static>
+      <pose>-2.5938161510212616 0.09824022194864579 0.325 0 0 1.4446995149702326</pose>
+      <link name="link">
+        <collision name="collision">
+          <geometry>
+            <box>
+              <size>0.34051797852536314 0.3902723310854027 0.65</size>
+            </box>
+          </geometry>
+        </collision>
+        <visual name="visual">
+          <material>
+            <ambient>0.68 0.68 0.68 1</ambient>
+            <diffuse>0.68 0.68 0.68 1</diffuse>
+            <specular>0.05 0.05 0.05 1</specular>
+          </material>
+          <geometry>
+            <box>
+              <size>0.34051797852536314 0.3902723310854027 0.65</size>
+            </box>
+          </geometry>
+        </visual>
+      </link>
+    </model>
+    <model name="envfuzz_start_marker">
+      <static>true</static>
+      <pose>-3.5 0.0258792312861566 0 0 0 0</pose>
+      <link name="marker">
+        <visual name="floor_circle">
+          <pose>0 0 0.006 0 0 0</pose>
+          <visibility_flags>2</visibility_flags>
+          <geometry>
+            <cylinder>
+              <radius>0.32</radius>
+              <length>0.01</length>
+            </cylinder>
+          </geometry>
+          <material>
+            <ambient>0.08 0.38 1 1</ambient>
+            <diffuse>0.08 0.38 1 1</diffuse>
+            <emissive>0.08 0.38 1 1</emissive>
+          </material>
+        </visual>
+      </link>
+    </model>
+    <model name="envfuzz_goal_marker_01">
+      <static>true</static>
+      <pose>2.5 -0.16322236703322004 0 0 0 0</pose>
+      <link name="marker">
+        <visual name="floor_circle">
+          <pose>0 0 0.006 0 0 0</pose>
+          <visibility_flags>2</visibility_flags>
+          <geometry>
+            <cylinder>
+              <radius>0.32</radius>
+              <length>0.01</length>
+            </cylinder>
+          </geometry>
+          <material>
+            <ambient>0.12 0.92 0.24 1</ambient>
+            <diffuse>0.12 0.92 0.24 1</diffuse>
+            <emissive>0.12 0.92 0.24 1</emissive>
+          </material>
+        </visual>
+      </link>
+    </model>
+  </world>
+</sdf>

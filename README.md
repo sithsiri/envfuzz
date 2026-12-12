@@ -40,9 +40,9 @@ The release includes [amd64](https://github.com/sithsiri/envfuzz/releases/downlo
 and [arm64](https://github.com/sithsiri/envfuzz/releases/download/v0.1.0/envfuzz-v0.1.0-arm64-manifest.json)
 component manifests. Use `ghcr.io/sithsiri/envfuzz:v0.1.0` in the Docker
 commands below to run the prebuilt image; the local build instructions remain
-available when you want to build from source. I also pulled this tag without
-logging in and ran the example scenario from a clean temporary directory; it
-completed successfully.
+available when you want to build from source. We verified this tag by pulling
+it without logging in and running the example scenario from a clean temporary
+directory; it completed successfully.
 
 ## How a run works
 
@@ -155,6 +155,19 @@ reduce elapsed time if the host has spare CPU and memory. The checked-in results
 report 1,789 completed episodes (99.39%) and 11 behavior-classified mission
 failures. Runtime and outcomes can vary with host performance and simulator
 version.
+
+### Browse the checked-in results
+
+Open the review GUI for the checked-in campaign without rerunning its 1,800
+episodes:
+
+```sh
+docker run --rm -p 127.0.0.1:8765:8765 -v "$PWD/runs:/workspace/envfuzz/runs" ghcr.io/sithsiri/envfuzz:v0.1.0 review /workspace/envfuzz/runs/final-simulation-large --serve --host 0.0.0.0 --no-open
+```
+
+Then open [http://localhost:8765](http://localhost:8765) in a browser. The
+review queue includes the 11 behavior-classified mission failures and their
+saved run evidence.
 
 ## Run an experiment
 

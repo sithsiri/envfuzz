@@ -6,6 +6,44 @@ batch of layouts to compare navigation outcomes. It uses a TurtleBot3 in Gazebo
 Harmonic with ROS 2 Jazzy, Nav2 for navigation, and SLAM Toolbox for mapping and
 localization. The Docker image runs headlessly on CPU.
 
+## System requirements
+
+- Docker Engine or Docker Desktop with Linux containers enabled; the first
+  image build needs network access to Ubuntu and ROS 2 package repositories.
+- Allow about **15 GB of free disk space** for image layers, build cache, and
+  run artifacts. The exact amount depends on Docker's cache and cleanup state.
+- For headless CPU simulations, **4 CPU cores and 8 GB RAM** are a practical
+  starting point. Campaigns can use more resources by running workers in
+  parallel; see the [CLI reference](docs/cli.md).
+- No host ROS installation, display server, NVIDIA runtime, or X11 setup is
+  required for the Docker workflow.
+
+Supported hosts for the Linux container image:
+
+- **macOS** on Apple silicon or Intel, using Docker Desktop.
+- **Linux** on `x86_64` or `arm64`, using Docker Engine.
+- **Windows 10/11** on `x86_64`, using Docker Desktop with the WSL 2 backend
+  and Linux containers enabled. Windows containers are not supported.
+
+## Prebuilt Docker image
+
+The public GHCR image supports `linux/amd64` and `linux/arm64`. Pull the
+versioned release with:
+
+```sh
+docker pull ghcr.io/sithsiri/envfuzz:v0.1.0
+```
+
+This image was smoke-tested on both architectures by the
+[v0.1.0 release workflow](https://github.com/sithsiri/envfuzz/actions/runs/48911763690).
+The release includes [amd64](https://github.com/sithsiri/envfuzz/releases/download/v0.1.0/envfuzz-v0.1.0-amd64-manifest.json)
+and [arm64](https://github.com/sithsiri/envfuzz/releases/download/v0.1.0/envfuzz-v0.1.0-arm64-manifest.json)
+component manifests. Use `ghcr.io/sithsiri/envfuzz:v0.1.0` in the Docker
+commands below to run the prebuilt image; the local build instructions remain
+available when you want to build from source. I also pulled this tag without
+logging in and ran the example scenario from a clean temporary directory; it
+completed successfully.
+
 ## How a run works
 
 1. **Describe the world.** A YAML scenario defines room bounds, the robot's
@@ -26,14 +64,13 @@ localization. The Docker image runs headlessly on CPU.
 
 ## Run an example
 
-From the repository root, with Docker running:
+From the repository root, with Docker running and the prebuilt image pulled:
 
 ```sh
-docker build -t envfuzz:jazzy .
 mkdir -p runs
-docker run --rm -v "$PWD/runs:/workspace/envfuzz/runs" envfuzz:jazzy \
+docker run --rm -v "$PWD/runs:/workspace/envfuzz/runs" ghcr.io/sithsiri/envfuzz:v0.1.0 \
   run examples/scenario.yaml --output runs/example
-docker run --rm -v "$PWD/runs:/workspace/envfuzz/runs" envfuzz:jazzy \
+docker run --rm -v "$PWD/runs:/workspace/envfuzz/runs" ghcr.io/sithsiri/envfuzz:v0.1.0 \
   report runs/example
 ```
 
@@ -42,7 +79,7 @@ and aligned SLAM estimate. To repeat the mission with its saved scenario and
 Nav2 settings:
 
 ```sh
-docker run --rm -v "$PWD/runs:/workspace/envfuzz/runs" envfuzz:jazzy \
+docker run --rm -v "$PWD/runs:/workspace/envfuzz/runs" ghcr.io/sithsiri/envfuzz:v0.1.0 \
   replay runs/example --output runs/example-replay
 ```
 
@@ -82,10 +119,49 @@ envfuzz review runs/ --serve --replay-backend docker \
 Restart the review server after rebuilding or changing image tags so new replay
 jobs use the updated images.
 
+## Reproducing the demo and main results
+
+Run these commands from the repository root. The demo runs the checked-in
+apartment scenario and saves a reportable result bundle:
+
+```sh
+mkdir -p runs
+docker run --rm -v "$PWD/runs:/workspace/envfuzz/runs" ghcr.io/sithsiri/envfuzz:v0.1.0 \
+  run examples/scenario.yaml --output runs/readme-demo
+docker run --rm -v "$PWD/runs:/workspace/envfuzz/runs" ghcr.io/sithsiri/envfuzz:v0.1.0 \
+  report runs/readme-demo
+```
+
+Expect roughly **1–3 minutes** for the demo after the image is pulled; startup,
+host CPU, and Docker performance affect wall time. The mission uses simulation
+time for its limit, while the wall-clock watchdog handles hangs.
+
+The main reported experiment is the seed-42 campaign described by
+[`runs/final-simulation-large.yaml`](runs/final-simulation-large.yaml): 200
+episodes for each of three layouts and three sampling methods (1,800 episodes
+total). Reproduce it into a fresh output directory:
+
+```sh
+docker run --rm -v "$PWD/runs:/workspace/envfuzz/runs" ghcr.io/sithsiri/envfuzz:v0.1.0 \
+  campaign runs/final-simulation-large.yaml --output runs/reproduced-final-simulation-large
+```
+
+The checked-in campaign results and analysis are in
+[`runs/final-simulation-large/presentation/analysis.md`](runs/final-simulation-large/presentation/analysis.md).
+The campaign is a **many-hour run**: the saved 1,800-case run accumulated about
+12 hours of per-episode wall time, excluding image build and campaign overhead.
+Budget roughly **12–16 hours** for a serial reproduction; parallel workers can
+reduce elapsed time if the host has spare CPU and memory. The checked-in results
+report 1,789 completed episodes (99.39%) and 11 behavior-classified mission
+failures. Runtime and outcomes can vary with host performance and simulator
+version.
+
 ## Run an experiment
 
 Use the same Docker invocation and mount from the example, replacing the
-arguments after `envfuzz:jazzy` with one of these commands.
+arguments after the image name with one of these commands. The examples below
+use the locally built `envfuzz:jazzy` tag; substitute the prebuilt GHCR tag when
+you have not built the image locally.
 
 | Command | What it does |
 | --- | --- |
@@ -157,3 +233,25 @@ simulation time.
 - [Classroom guide](docs/classroom-guide.md): participant submissions and
   organizer verification.
 - [OpenSpec changes](openspec/changes/): requirements and implementation plans.
+
+## External dependencies and attribution
+
+EnvFuzz's scenario compiler, campaign generation, mission/result contracts,
+and scoring/oracle code are project code. The Docker runtime combines that code
+with these third-party components:
+
+| Component | Use in EnvFuzz | Source / attribution |
+| --- | --- | --- |
+| ROS 2 Jazzy | Runtime, launch, and ROS interfaces | Ubuntu ROS 2 packages; versions are recorded in each run bundle. |
+| Gazebo Harmonic and `ros_gz` | World simulation and ROS bridge | Gazebo / Open Robotics packages. |
+| TurtleBot3 Waffle model and meshes | Simulated robot | Supplied by ROS package `nav2_minimal_tb3_sim`; see [simulation assets](docs/simulation-assets.md) for package/license attribution. |
+| Nav2 | Robot navigation | ROS 2 `navigation2` and `nav2_bringup` packages. |
+| SLAM Toolbox | Default mapping and localization | ROS 2 `slam_toolbox` package. Other profiles may use AMCL or RTAB-Map. |
+| Xvfb and FFmpeg | Optional virtual display and video recording | Included only in the `envfuzz:jazzy-video` image. |
+| Python libraries | CLI, schemas, and tests | Pydantic, PyYAML, Typer; test extras include pytest and Hypothesis. See `pyproject.toml` and the pinned Docker build dependencies. |
+
+Worlds and experiment scenarios are generated from the repository's YAML
+examples and campaign manifests; the main campaign uses generated layouts and
+seed 42, not an external dataset. The EnvFuzz project is licensed under
+Apache-2.0. Third-party packages and assets retain their own licenses; consult
+their package copyright and license files when redistributing the Docker image.
